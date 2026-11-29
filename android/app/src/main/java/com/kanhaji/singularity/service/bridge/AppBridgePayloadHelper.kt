@@ -34,23 +34,31 @@ object AppBridgePayloadHelper {
         return ActiveAudioRouteInfo.fromJson(obj)
     }
 
+    fun parseRefreshClipboard(json: JSONObject): String? =
+        json.optString("refresh_clipboard", "").takeIf { it.isNotEmpty() }
+
     fun buildLockResponse(
         locked: Boolean,
         loggedIn: Boolean,
         phoneMedia: MediaState? = AppBridgeState.currentPhoneMediaState.value,
         authSettingsJson: JSONObject? = try { AuthSettingsManager.settings.value.toJson() } catch (_: Exception) { null },
-        deviceName: String? = null
+        deviceName: String? = null,
+        phoneLocked: Boolean = AppBridgeState.isPhoneLocked.value
     ): JSONObject {
         val resp = JSONObject()
             .put("status", "ok")
             .put("pc_locked", locked)
             .put("logged_in", loggedIn)
             .put("isLoggedIn", loggedIn)
+            .put("phone_locked", phoneLocked)
             .put("request_unlock", AppBridgeState.pendingUnlockRequest.getAndSet(false) || AppBridgeState.pendingLoginRequest.getAndSet(false))
             .put("request_lock", AppBridgeState.pendingLockRequest.getAndSet(false))
             .put("request_logout", AppBridgeState.pendingLogoutRequest.getAndSet(false))
         if (deviceName != null) resp.put("device_name", deviceName)
         if (authSettingsJson != null) resp.put("auth_settings", authSettingsJson)
+        if (AppBridgeState.pendingPhoneUnlockedSignal.getAndSet(false)) {
+            resp.put("phone_unlocked", true)
+        }
         AppBridgeState.pendingPowerAction.getAndSet(null)?.let { resp.put("request_power", it) }
         AppBridgeState.pendingOpenUrl.getAndSet(null)?.let { resp.put("request_open_url", it) }
         AppBridgeState.pendingCameraAction.getAndSet(null)?.let { resp.put("request_camera", it) }

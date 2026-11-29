@@ -71,6 +71,13 @@ enum Commands {
         #[arg(long)]
         stop: bool,
     },
+    /// Dispatch a dynamic command directly to any pluggable feature
+    Feature {
+        feature: String,
+        action: String,
+        #[arg(default_value = "{}")]
+        payload: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -105,9 +112,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Commands::Clip { text } => { client.set_clipboard(&text).await?; println!("Clipboard synchronized ({} bytes)", text.len()); }
         Commands::Mount { path } => { let mount_point = client.mount_storage(path).await?; println!("Mounted phone storage at {}", mount_point); }
         Commands::Unmount => { client.unmount_storage().await?; println!("Unmounted phone storage"); }
-        Commands::Auth { reason, timeout } => match client.authenticate_biometric(&reason, timeout).await {
-            Ok(true) => println!("✅ Biometric authentication successful!"),
-            Ok(false) => println!("❌ Biometric authentication failed or cancelled."),
+        Commands::Auth { reason, timeout } => match client.authenticate_biometric_outcome(&reason, timeout, |_| {}).await {
+            Ok(out) if out.success => println!("✅ Biometric authentication successful!"),
+            Ok(out) => println!("❌ Biometric authentication failed: {}", out.reason.as_deref().unwrap_or("cancelled or timed out")),
             Err(e) => eprintln!("⚠️ Biometric error: {}", e),
         },
         Commands::Call { action } => match action {
@@ -129,6 +136,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Commands::Notification { action } => notification_cmd::handle_notification_cmd(&client, action).await?,
         Commands::Notifications => notification_cmd::handle_notification_cmd(&client, notification_cmd::NotificationAction::List).await?,
         Commands::Find { stop } => find_cmd::handle_find_cmd(&client, stop).await?,
+        Commands::Feature { feature, action, payload } => {
+            let val: serde_json::Value = serde_json::from_str(&payload)?;
+            let resp = client.feature_command(&feature, &action, val).await?;
+            println!("{}", serde_json::to_string_pretty(&resp)?);
+        }
     }
 
     Ok(())

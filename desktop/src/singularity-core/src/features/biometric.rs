@@ -10,9 +10,10 @@ use crate::bridge::DeviceBridge;
 use crate::error::Result;
 use crate::event::DeviceEvent;
 use crate::feature::{
-    CommandResponse, Feature, FeatureCommand, FeatureRequirements, FeatureState,
+    CommandResponse, Feature, FeatureCommand, FeatureContext, FeatureRequirements, FeatureState,
     FeatureStatus, RequirementLevel,
 };
+use crate::host::HostBridge;
 
 pub struct BiometricFeature {
     config: BiometricConfig,
@@ -20,15 +21,11 @@ pub struct BiometricFeature {
 }
 
 impl BiometricFeature {
-    pub fn new(config: BiometricConfig) -> Self {
-        Self { config, state: BiometricState::new() }
-    }
+    pub fn new(config: BiometricConfig) -> Self { Self { config, state: BiometricState::new() } }
 }
 
 impl Default for BiometricFeature {
-    fn default() -> Self {
-        Self::new(BiometricConfig::default())
-    }
+    fn default() -> Self { Self::new(BiometricConfig::default()) }
 }
 
 #[async_trait]
@@ -39,7 +36,7 @@ impl Feature for BiometricFeature {
     fn requirements(&self) -> FeatureRequirements {
         FeatureRequirements {
             root: RequirementLevel::Optional,
-            shell: RequirementLevel::Required,
+            shell: RequirementLevel::Optional,
             app: RequirementLevel::Required,
         }
     }
@@ -55,43 +52,40 @@ impl Feature for BiometricFeature {
         FeatureStatus { id: self.id().into(), name: self.name().into(), state }
     }
 
-    async fn on_connected(&mut self, device: &DeviceBridge) -> Result<()> {
-        let available = device.has_app() || device.has_root();
+    async fn on_connected(&mut self, device: &DeviceBridge, _host: &HostBridge) -> Result<()> {
+        let available = device.has_app();
         self.state.set_available(available);
         if !available {
             tracing::warn!(target: "biometric_feature", "AppBridge unavailable");
         } else {
-            tracing::info!(target: "biometric_feature", has_app = device.has_app(), "Biometric feature ready");
+            tracing::info!(target: "biometric_feature", "Biometric feature ready");
         }
         Ok(())
     }
 
-    async fn on_disconnected(&mut self) -> Result<()> {
+    async fn on_disconnected(&mut self, _host: &HostBridge) -> Result<()> {
         self.state.reset();
-        tracing::info!(target: "biometric_feature", "Biometric feature reset on disconnect");
         Ok(())
     }
 
-    async fn on_event(&mut self, _event: &DeviceEvent, _device: &DeviceBridge) -> Result<()> {
-        Ok(())
-    }
+    async fn on_event(&mut self, _event: &DeviceEvent, _ctx: &FeatureContext<'_>) -> Result<()> { Ok(()) }
 
-    async fn on_command(&mut self, cmd: &FeatureCommand, device: &DeviceBridge) -> Result<CommandResponse> {
+    async fn on_command(&mut self, cmd: &FeatureCommand, ctx: &FeatureContext<'_>) -> Result<CommandResponse> {
+        let device = ctx.require_device()?;
         match cmd.action.as_str() {
             "authenticate" => {
-                let reason = cmd.payload.get("reason").and_then(|v| v.as_str())
-                    .unwrap_or("Singularity Security Verification");
-                let timeout = cmd.payload.get("timeout_secs").and_then(|v| v.as_u64())
-                    .map(|v| v as u32).unwrap_or(self.config.timeout_secs);
-
-                let success = handler::handle_authenticate(
-                    &self.config.prompt_title, reason, timeout, &mut self.state, device,
-                ).await?;
-
+                let reason = cmd.payload.get("reason").and_then(|v| v.as_str()).unwrap_or("Singularity Security Verification");
+                let timeout = cmd.payload.get("timeout_secs").and_then(|v| v.as_u64()).map(|v| v as u32).unwrap_or(self.config.timeout_secs);
+                let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+                let out = handler::handle_authenticate(reason, timeout, tx, &mut self.state, device).await?;
                 Ok(CommandResponse::Ok(serde_json::json!({
-                    "success": success,
+                    "success": out.success, "failed_attempts": out.failed_attempts, "reason": out.reason,
                     "attempts": self.state.total_auth_count,
                 })))
+            }
+            "cancel" => {
+                handler::handle_cancel(device).await?;
+                Ok(CommandResponse::Ok(serde_json::json!({ "cancelled": true })))
             }
             _ => Ok(CommandResponse::Unsupported),
         }
@@ -105,26 +99,20 @@ mod tests {
     use crate::bridge::{AppBridge, DeviceInfo, ShellBridge};
 
     #[tokio::test]
-    async fn biometric_feature_lifecycle_and_status() {
+    async fn biometric_feature_requires_app_bridge_for_active_status() {
         let mut feature = BiometricFeature::default();
-        assert_eq!(feature.id(), "biometric");
+        let host = HostBridge::noop();
+        let info = DeviceInfo { serial: "s".into(), model: "m".into(), android_version: "16".into() };
+
+        let no_app = DeviceBridge::new(info.clone(), None, Arc::new(ShellBridge::new()), None);
+        feature.on_connected(&no_app, &host).await.unwrap();
         assert!(matches!(feature.status().state, FeatureState::Degraded { .. }));
 
-        let info = DeviceInfo { serial: "test".into(), model: "test".into(), android_version: "16".into() };
-        let device = DeviceBridge::unrooted(info, Arc::new(ShellBridge::new()), Some(Arc::new(AppBridge::new())));
+        let with_app = DeviceBridge::unrooted(info, Arc::new(ShellBridge::new()), Some(Arc::new(AppBridge::new())));
+        feature.on_connected(&with_app, &host).await.unwrap();
+        assert_eq!(feature.status().state, FeatureState::Active);
 
-        feature.on_connected(&device).await.unwrap();
-        assert!(matches!(feature.status().state, FeatureState::Active));
-
-        let cmd = FeatureCommand {
-            target_feature: "biometric".into(),
-            action: "authenticate".into(),
-            payload: serde_json::json!({ "reason": "Test", "timeout_secs": 5 }),
-        };
-        let res = feature.on_command(&cmd, &device).await.unwrap();
-        assert!(matches!(res, CommandResponse::Ok(_)));
-
-        feature.on_disconnected().await.unwrap();
+        feature.on_disconnected(&host).await.unwrap();
         assert!(matches!(feature.status().state, FeatureState::Degraded { .. }));
     }
 }

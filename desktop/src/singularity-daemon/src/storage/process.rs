@@ -11,10 +11,43 @@ pub fn check_madbfs_installed() -> Result<()> {
     }
 }
 
+pub fn build_madbfs_args(
+    serial: &str,
+    root_path: &str,
+    mount_point: &Path,
+    port: Option<u16>,
+    no_server: bool,
+) -> Vec<String> {
+    let mut args = Vec::new();
+    let trimmed_serial = serial.trim();
+    if !trimmed_serial.is_empty() && trimmed_serial != "auto" {
+        args.push(format!("--serial={trimmed_serial}"));
+    }
+    if no_server {
+        args.push("--no-server".into());
+    }
+    if let Some(p) = port {
+        args.push(format!("--port={p}"));
+    }
+    args.push(format!("--root={root_path}"));
+    args.push(mount_point.to_string_lossy().into_owned());
+    args
+}
+
 pub fn mount_phone<P: AsRef<Path>>(
     serial: &str,
     remote_path: &str,
     mount_point: P,
+) -> Result<()> {
+    mount_phone_with_opts(serial, remote_path, mount_point, None, false)
+}
+
+pub fn mount_phone_with_opts<P: AsRef<Path>>(
+    serial: &str,
+    remote_path: &str,
+    mount_point: P,
+    port: Option<u16>,
+    no_server: bool,
 ) -> Result<()> {
     check_madbfs_installed()?;
 
@@ -43,13 +76,9 @@ pub fn mount_phone<P: AsRef<Path>>(
         "Invoking madbfs to mount phone storage over ADB"
     );
 
+    let args = build_madbfs_args(serial, root_path, mount_point, port, no_server);
     let mut cmd = Command::new("madbfs");
-    let trimmed_serial = serial.trim();
-    if !trimmed_serial.is_empty() && trimmed_serial != "auto" {
-        cmd.arg(format!("--serial={}", trimmed_serial));
-    }
-    cmd.arg(format!("--root={}", root_path));
-    cmd.arg(mount_point.to_string_lossy().as_ref());
+    cmd.args(&args);
 
     let status = cmd
         .status()
@@ -102,5 +131,20 @@ mod tests {
     #[test]
     fn check_madbfs_installed_verifies_presence() {
         assert!(check_madbfs_installed().is_ok());
+    }
+
+    #[test]
+    fn build_madbfs_args_default_shell_mount() {
+        let args = build_madbfs_args("10.0.0.1:5555", "/sdcard", Path::new("/mnt/phone"), None, false);
+        assert_eq!(args, vec!["--serial=10.0.0.1:5555", "--root=/sdcard", "/mnt/phone"]);
+    }
+
+    #[test]
+    fn build_madbfs_args_rooted_custom_port() {
+        let args = build_madbfs_args("10.0.0.1:5555", "/", Path::new("/mnt/root"), Some(23238), true);
+        assert_eq!(
+            args,
+            vec!["--serial=10.0.0.1:5555", "--no-server", "--port=23238", "--root=/", "/mnt/root"]
+        );
     }
 }

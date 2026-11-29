@@ -1,6 +1,6 @@
 use std::sync::Arc;
 use tokio::sync::broadcast;
-use crate::bridge::{AppBridge, DeviceInfo, RootBridge, ShellBridge};
+use crate::bridge::{AppBridge, Bridge, DeviceInfo, RootBridge, ShellBridge};
 use crate::error::{CoreError, Result};
 use crate::event::DeviceEvent;
 
@@ -71,6 +71,18 @@ impl DeviceBridge {
 
     pub fn subscribe(&self) -> broadcast::Receiver<DeviceEvent> {
         self.event_tx.subscribe()
+    }
+
+    /// Gracefully shuts down all child bridges belonging to this device session.
+    pub async fn shutdown(&self) -> Result<()> {
+        if let Some(root) = &self.root {
+            let _ = root.shutdown().await;
+        }
+        let _ = self.shell.shutdown().await;
+        if let Some(app) = &self.app {
+            let _ = app.shutdown().await;
+        }
+        Ok(())
     }
 }
 

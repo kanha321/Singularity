@@ -67,7 +67,6 @@ impl AudioWorker {
         if let Some(serial) = self.serial.take() {
             let comp_serial = serial.clone();
             tokio::spawn(async move { crate::companion::kill_audio(&comp_serial).await; });
-            cleanup_remote_audio_server(&serial).await;
         }
         self.current_sink = None;
     }
@@ -99,14 +98,6 @@ pub async fn terminate_worker_child(child: &mut Child) {
             let _ = child.wait().await;
         }
     }
-}
-
-pub async fn cleanup_remote_audio_server(serial: &str) {
-    let script = r#"for pid in $(pidof app_process); do if [ -f /proc/$pid/cmdline ]; then cmd=$(cat /proc/$pid/cmdline | tr '\0' ' '); case "$cmd" in *"video=false"*"control=false"*) case "$cmd" in *"audio=false"*) ;; *) kill -9 $pid 2>/dev/null ;; esac ;; esac; fi; done"#;
-    let _ = tokio::time::timeout(
-        Duration::from_millis(1500),
-        Command::new("adb").args(["-s", serial, "shell", script]).output(),
-    ).await;
 }
 
 #[cfg(test)]

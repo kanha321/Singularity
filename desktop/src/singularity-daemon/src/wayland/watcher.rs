@@ -2,7 +2,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
-use tokio::sync::broadcast::Sender;
 use wl_clipboard_rs::paste::Seat;
 use wl_clipboard_rs::watch::{ClipboardEvent, ClipboardType, Watcher};
 
@@ -25,7 +24,7 @@ impl WaylandWatcherHandle {
 }
 
 /// Spawns a dedicated thread watching for native Wayland selection changes.
-pub fn start_wayland_watcher(tx: Sender<String>) -> crate::error::Result<WaylandWatcherHandle> {
+pub fn start_wayland_watcher(on_clip: impl Fn(&str) + Send + Sync + 'static) -> crate::error::Result<WaylandWatcherHandle> {
     let running = Arc::new(AtomicBool::new(true));
     let running_thread = Arc::clone(&running);
 
@@ -53,7 +52,7 @@ pub fn start_wayland_watcher(tx: Sender<String>) -> crate::error::Result<Wayland
                             if let Some(text) = super::reader::extract_text_from_offer(&mut offer, &mime_types) {
                                 if !text.is_empty() {
                                     tracing::debug!(target: "wayland_watcher", len = text.len(), "Forwarding clipboard payload");
-                                    let _ = tx.send(text);
+                                    on_clip(&text);
                                 }
                             }
                         }

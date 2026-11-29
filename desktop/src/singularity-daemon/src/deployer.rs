@@ -64,7 +64,7 @@ mod tests {
     #[test]
     fn shell_command_sets_classpath_and_app_process() {
         let cmd = ServerDeployer::build_shell_command(true);
-        assert!(cmd.starts_with("CLASSPATH=/data/local/tmp/scrcpy-server.jar app_process"));
+        assert!(cmd.starts_with("CLASSPATH=/data/local/tmp/singularity-scrcpy-server.jar app_process"));
         assert!(cmd.contains("video=false"));
     }
 }

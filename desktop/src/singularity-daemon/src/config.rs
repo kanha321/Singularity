@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 use clap::Parser;
 use serde::{Deserialize, Serialize};
+use singularity_protocol::constants::default_ipc_socket_path;
+use crate::constants::DEFAULT_RECONNECT_SECS;
 
 #[derive(Parser, Debug, Clone, Serialize, Deserialize)]
 #[command(name = "singularity-daemon", about = "Singularity Convergence Daemon")]
@@ -14,27 +16,21 @@ pub struct DaemonConfig {
     pub socket_path: Option<PathBuf>,
 
     /// Reconnection interval in seconds
-    #[arg(long, default_value = "5")]
+    #[arg(long, default_value_t = DEFAULT_RECONNECT_SECS)]
     pub reconnect_interval_secs: u64,
 
     /// Force daemon to simulate a non-rooted device (leaves phone root untouched)
     #[arg(long, env = "SINGULARITY_SIMULATE_NON_ROOT")]
     pub simulate_non_root: bool,
 
-    /// Enable automatic transparent SFTP storage mounting
+    /// Enable automatic transparent FUSE storage mounting
     #[arg(long, default_value_t = true)]
     pub auto_mount: bool,
 }
 
 impl DaemonConfig {
     pub fn resolved_socket_path(&self) -> PathBuf {
-        if let Some(ref path) = self.socket_path {
-            return path.clone();
-        }
-        let uid = std::env::var("UID")
-            .or_else(|_| std::env::var("USER").map(|_| "1000".into()))
-            .unwrap_or_else(|_| "1000".into());
-        PathBuf::from(format!("/run/user/{}/singularity.sock", uid))
+        self.socket_path.clone().unwrap_or_else(default_ipc_socket_path)
     }
 }
 
@@ -43,7 +39,7 @@ impl Default for DaemonConfig {
         Self {
             adb_address: "auto".into(),
             socket_path: None,
-            reconnect_interval_secs: 5,
+            reconnect_interval_secs: DEFAULT_RECONNECT_SECS,
             simulate_non_root: false,
             auto_mount: true,
         }
@@ -65,8 +61,7 @@ mod tests {
 
     #[test]
     fn simulate_non_root_flag_can_be_enabled() {
-        let mut config = DaemonConfig::default();
-        config.simulate_non_root = true;
+        let config = DaemonConfig { simulate_non_root: true, ..Default::default() };
         assert!(config.simulate_non_root);
     }
 }

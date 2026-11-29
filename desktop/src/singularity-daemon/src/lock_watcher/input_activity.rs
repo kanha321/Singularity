@@ -23,11 +23,15 @@ pub struct InputActivityTracker {
 }
 
 impl InputActivityTracker {
-    pub fn start() -> Self {
-        let tracker = Self {
+    pub fn new_offline() -> Self {
+        Self {
             last_activity_millis: Arc::new(AtomicU64::new(0)),
             start_instant: Instant::now(),
-        };
+        }
+    }
+
+    pub fn start() -> Self {
+        let tracker = Self::new_offline();
         let t_clone = tracker.clone();
         std::thread::Builder::new()
             .name("input-activity-tracker".into())

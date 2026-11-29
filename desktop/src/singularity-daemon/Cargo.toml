@@ -26,3 +26,6 @@ base64.workspace = true
 rand.workspace = true
 libc = "0.2"
 zbus = { version = "5", features = ["tokio"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use tokio::process::Command;
-use singularity_core::bridge::{RootCommandRunner, ShellCommandRunner};
+use singularity_core::bridge::{RootCommandRunner, ShellClipboardSink, ShellCommandRunner};
 use singularity_core::error::{CoreError, Result};
 
 pub struct AdbRootRunner {
@@ -75,6 +75,22 @@ impl ShellCommandRunner for AdbShellRunner {
         }
 
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    }
+}
+
+/// Companion sink for `ShellBridge::push_clipboard`; actual transmission is queued once
+/// via `DaemonClipboardAdapter` into `ClipboardSyncState` so online/offline sends don't duplicate.
+#[derive(Default)]
+pub struct ChannelClipboardSink;
+
+impl ChannelClipboardSink {
+    pub fn new() -> Self { Self }
+}
+
+#[async_trait]
+impl ShellClipboardSink for ChannelClipboardSink {
+    async fn push_clipboard(&self, _text: &str) -> Result<()> {
+        Ok(())
     }
 }
 

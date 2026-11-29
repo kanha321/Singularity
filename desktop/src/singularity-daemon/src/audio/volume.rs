@@ -76,8 +76,9 @@ mod tests {
 
     #[test]
     fn test_volume_clamp_logic() {
-        assert_eq!(200u32.min(150), 150);
-        assert_eq!(80u32.min(150), 80);
+        let clamp = |v: u32| v.min(150);
+        assert_eq!(clamp(200), 150);
+        assert_eq!(clamp(80), 80);
     }
 
     #[test]

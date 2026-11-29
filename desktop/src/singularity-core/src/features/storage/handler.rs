@@ -1,113 +1,88 @@
 use std::path::PathBuf;
-use crate::bridge::DeviceBridge;
 use crate::error::{CoreError, Result};
-use crate::features::storage::config::StorageConfig;
+use crate::feature::FeatureContext;
+use crate::features::storage::config::{canonical_remote_path, StorageConfig};
+use crate::features::storage::state::StorageState;
+use crate::host::HostBridge;
 
 pub fn resolve_mount_point(config: &StorageConfig) -> PathBuf {
     config.mount_point.clone()
 }
 
-pub fn ensure_host_ssh_key() -> Result<(PathBuf, String)> {
-    let config_dir = dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
-        .join("singularity");
-    std::fs::create_dir_all(&config_dir)
-        .map_err(|e| CoreError::BridgeFailure {
-            bridge: "Storage",
-            message: format!("Failed to create config directory: {}", e),
-        })?;
-
-    let priv_key = config_dir.join("storage_id_ed25519");
-    let pub_key_path = config_dir.join("storage_id_ed25519.pub");
-
-    if !priv_key.exists() || !pub_key_path.exists() {
-        tracing::info!(target: "storage_handler", "Generating dedicated ED25519 keypair for SFTP storage");
-        let status = std::process::Command::new("ssh-keygen")
-            .args([
-                "-t", "ed25519",
-                "-N", "",
-                "-f", priv_key.to_string_lossy().as_ref(),
-                "-C", "singularity-storage",
-            ])
-            .status()
-            .map_err(|e| CoreError::BridgeFailure {
-                bridge: "Storage",
-                message: format!("ssh-keygen execution failed: {}", e),
-            })?;
-
-        if !status.success() {
-            return Err(CoreError::BridgeFailure {
-                bridge: "Storage",
-                message: "ssh-keygen returned non-zero exit code".into(),
-            });
-        }
-    }
-
-    let pub_key = std::fs::read_to_string(&pub_key_path)
-        .map_err(|e| CoreError::BridgeFailure {
-            bridge: "Storage",
-            message: format!("Failed reading public key: {}", e),
-        })?;
-
-    Ok((priv_key, pub_key.trim().to_string()))
-}
-
-pub async fn authorize_key_on_device(pub_key: &str, device: &DeviceBridge) -> Result<()> {
-    let root = device.root()?;
-    let cmd = format!(
-        "mkdir -p /data/ssh && touch /data/ssh/authorized_keys && grep -qF '{0}' /data/ssh/authorized_keys || echo '{0}' >> /data/ssh/authorized_keys && chmod 600 /data/ssh/authorized_keys",
-        pub_key
-    );
-    root.exec_su(&cmd).await?;
-    tracing::info!(target: "storage_handler", "Public key authorized in /data/ssh/authorized_keys on device");
-    Ok(())
-}
-
-pub async fn start_device_sshd(port: u16, device: &DeviceBridge) -> Result<()> {
-    let root = device.root()?;
-    let keygen_cmd = "mkdir -p /data/ssh && chmod 700 /data/ssh && if [ ! -f /data/ssh/ssh_host_ed25519_key ]; then if [ -x /product/bin/ssh-keygen ]; then /product/bin/ssh-keygen -t ed25519 -N '' -f /data/ssh/ssh_host_ed25519_key; elif [ -x /data/data/com.termux/files/usr/bin/ssh-keygen ]; then env LD_LIBRARY_PATH=/data/data/com.termux/files/usr/lib /data/data/com.termux/files/usr/bin/ssh-keygen -t ed25519 -N '' -f /data/ssh/ssh_host_ed25519_key; fi && chmod 600 /data/ssh/ssh_host_ed25519_key; fi";
-    root.exec_su(keygen_cmd).await?;
-
-    let sshd_cmd = format!(
-        "if [ ! -x /data/data/com.termux/files/usr/bin/sshd ]; then echo 'TERMUX_SSHD_NOT_FOUND' && exit 1; fi; if ! pidof sshd >/dev/null 2>&1; then env LD_LIBRARY_PATH=/data/data/com.termux/files/usr/lib /data/data/com.termux/files/usr/bin/sshd -p {0} -h /data/ssh/ssh_host_ed25519_key -o 'ListenAddress 127.0.0.1' -o 'AuthorizedKeysFile /data/ssh/authorized_keys' -o 'StrictModes no' -o 'PasswordAuthentication no' -o 'Subsystem sftp /data/data/com.termux/files/usr/libexec/sftp-server'; fi",
-        port
-    );
-    let output = root.exec_su(&sshd_cmd).await?;
-    if output.contains("TERMUX_SSHD_NOT_FOUND") {
+pub async fn handle_mount(
+    remote_path: Option<String>,
+    config: &StorageConfig,
+    state: &mut StorageState,
+    ctx: &FeatureContext<'_>,
+) -> Result<String> {
+    let device = ctx.require_device()?;
+    if !device.shell().is_device_ready().await? {
         return Err(CoreError::BridgeFailure {
-            bridge: "Storage",
-            message: "Termux OpenSSH not found on device (/data/data/com.termux/files/usr/bin/sshd)".into(),
+            bridge: "ShellBridge",
+            message: "Android device shell is not ready for storage mount".into(),
         });
     }
-    tracing::info!(target: "storage_handler", port, "Device root OpenSSH SFTP daemon active on loopback");
+
+    let canonical = remote_path.as_deref().map(canonical_remote_path);
+    if canonical.as_deref() == Some("/") && !device.has_root() {
+        return Err(CoreError::BridgeUnavailable("RootBridge"));
+    }
+
+    let mounted = ctx
+        .host
+        .storage()
+        .mount(&device.info.serial, canonical.clone(), device.has_root())
+        .await?;
+    let effective_remote = canonical.unwrap_or_else(|| config.remote_path.clone());
+    state.set_mounted(PathBuf::from(&mounted), effective_remote);
+    Ok(mounted)
+}
+
+pub async fn handle_unmount(state: &mut StorageState, host: &HostBridge) -> Result<()> {
+    host.storage().unmount().await?;
+    state.set_unmounted();
     Ok(())
 }
 
-pub async fn stop_device_sshd(device: &DeviceBridge) -> Result<()> {
-    if let Ok(root) = device.root() {
-        let _ = root.exec_su("pkill -9 sshd").await;
-        tracing::info!(target: "storage_handler", "Device root OpenSSH SFTP daemon terminated");
-    }
-    Ok(())
+pub async fn handle_remount(read_write: bool, ctx: &FeatureContext<'_>) -> Result<String> {
+    let device = ctx.require_device()?;
+    let root = device.root()?;
+    root.remount_system(read_write).await?;
+    Ok(if read_write { "read-write (rw)".into() } else { "read-only (ro)".into() })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use crate::bridge::{DeviceBridge, DeviceInfo, RootBridge, ShellBridge};
 
-    #[test]
-    fn resolve_mount_point_returns_configured_path() {
-        let config = StorageConfig::default();
-        let path = resolve_mount_point(&config);
-        assert_eq!(path, PathBuf::from("/mnt/phone"));
+    #[tokio::test]
+    async fn handle_mount_rejects_root_path_on_unrooted_device() {
+        let info = DeviceInfo { serial: "dev".into(), model: "POCO".into(), android_version: "16".into() };
+        let unrooted = DeviceBridge::unrooted(info.clone(), Arc::new(ShellBridge::new()), None);
+        let host = HostBridge::noop();
+        let cfg = StorageConfig::default();
+        let mut state = StorageState::new();
+
+        let err = handle_mount(Some("/".into()), &cfg, &mut state, &FeatureContext::new(Some(&unrooted), &host)).await;
+        assert!(err.is_err());
+
+        let rooted = DeviceBridge::new(info, Some(Arc::new(RootBridge::new())), Arc::new(ShellBridge::new()), None);
+        let res = handle_mount(Some("/".into()), &cfg, &mut state, &FeatureContext::new(Some(&rooted), &host)).await.unwrap();
+        assert_eq!(res, "/mnt/root");
+        assert!(state.is_mounted);
     }
 
-    #[test]
-    fn ensure_host_ssh_key_creates_and_loads_key() {
-        let result = ensure_host_ssh_key();
-        assert!(result.is_ok(), "Key generation and loading should succeed: {:?}", result.err());
-        let (priv_path, pub_str) = result.unwrap();
-        assert!(priv_path.exists());
-        assert!(pub_str.starts_with("ssh-ed25519"));
+    #[tokio::test]
+    async fn handle_remount_requires_root_bridge() {
+        let info = DeviceInfo { serial: "dev".into(), model: "POCO".into(), android_version: "16".into() };
+        let unrooted = DeviceBridge::unrooted(info.clone(), Arc::new(ShellBridge::new()), None);
+        let host = HostBridge::noop();
+        assert!(handle_remount(true, &FeatureContext::new(Some(&unrooted), &host)).await.is_err());
+
+        let rooted = DeviceBridge::new(info, Some(Arc::new(RootBridge::new())), Arc::new(ShellBridge::new()), None);
+        let msg = handle_remount(false, &FeatureContext::new(Some(&rooted), &host)).await.unwrap();
+        assert_eq!(msg, "read-only (ro)");
     }
 }

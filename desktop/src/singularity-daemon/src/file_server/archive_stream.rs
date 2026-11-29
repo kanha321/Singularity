@@ -20,7 +20,7 @@ pub async fn stream_archive_file<W: AsyncWrite + Unpin>(
         .spawn()?;
 
     let mut stdout = child.stdout.take().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::Other, "Failed to capture 7z stdout")
+        io::Error::other("Failed to capture 7z stdout")
     })?;
 
     let mime = guess_mime(Path::new(entry));

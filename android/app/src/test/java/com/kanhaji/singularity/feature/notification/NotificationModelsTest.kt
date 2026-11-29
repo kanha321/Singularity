@@ -41,6 +41,25 @@ class NotificationModelsTest {
         assertEquals(2, parsed.actions.size)
         assertEquals("Reply", parsed.actions[0].label)
         assertEquals("action_0", parsed.actions[0].actionId)
+        assertEquals(false, parsed.isSensitive)
+        assertEquals(false, parsed.isRedacted)
+    }
+
+    @Test
+    fun testPhoneNotificationSensitiveFlagsRoundtrip() {
+        val notif = PhoneNotification(
+            id = "otp_1",
+            packageName = "com.google.android.apps.messaging",
+            appName = "Messages",
+            title = "VM-HDFCBK",
+            text = "Sensitive notification content hidden",
+            timestamp = 1730000001L,
+            isSensitive = true,
+            isRedacted = true
+        )
+        val parsed = PhoneNotification.fromJson(notif.toJson())
+        assertTrue(parsed.isSensitive)
+        assertTrue(parsed.isRedacted)
     }
 
     @Test

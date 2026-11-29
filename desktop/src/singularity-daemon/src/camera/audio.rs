@@ -23,7 +23,7 @@ pub fn setup_virtual_microphone() -> Result<VirtualMicHandles> {
             "sink_properties=device.description=\"Singularity_Mic_Backend\"",
         ])
         .output()
-        .map_err(|e| DaemonError::Io(e))?;
+        .map_err(DaemonError::Io)?;
 
     let sink_id = parse_module_id(&String::from_utf8_lossy(&sink_out.stdout))
         .ok_or_else(|| DaemonError::Storage("Failed to create PipeWire mic sink".into()))?;
@@ -36,7 +36,7 @@ pub fn setup_virtual_microphone() -> Result<VirtualMicHandles> {
             "source_properties=device.description=\"Singularity_Phone_Microphone\"",
         ])
         .output()
-        .map_err(|e| DaemonError::Io(e))?;
+        .map_err(DaemonError::Io)?;
 
     let source_id = match parse_module_id(&String::from_utf8_lossy(&src_out.stdout)) {
         Some(id) => id,

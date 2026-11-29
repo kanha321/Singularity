@@ -75,10 +75,9 @@ pub fn spawn_scrcpy_stream(serial: &str, config: &CameraConfig) -> Result<Child>
     Ok(child)
 }
 
-pub async fn check_stream_health(child: &mut Child, serial: &str, wait_ms: u64) -> Result<()> {
+pub async fn check_stream_health(child: &mut Child, wait_ms: u64) -> Result<()> {
     tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
     if let Ok(Some(st)) = child.try_wait() {
-        reset_android_cameraserver(serial).await;
         return Err(DaemonError::Camera(format!("scrcpy stream exited on startup (code: {st:?})")));
     }
     Ok(())
@@ -95,29 +94,13 @@ pub async fn terminate_scrcpy_child(child: &mut Child) {
     }
 }
 
-pub async fn kill_android_camera_server(serial: &str) {
-    if serial.is_empty() || serial == "auto" { return; }
-    let _ = Command::new("adb")
-        .args(["-s", serial, "shell", "pkill -9 -f '[v]ideo_source=camera' || true"])
-        .status().await;
-}
-
-pub async fn reset_android_cameraserver(serial: &str) {
-    if serial.is_empty() || serial == "auto" { return; }
-    let _ = Command::new("adb")
-        .args(["-s", serial, "shell", "su -c 'killall -9 cameraserver' 2>/dev/null || pkill -9 -f '[v]ideo_source=camera' || true"])
-        .status().await;
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn build_args_includes_dynamic_id() {
-        let mut config = CameraConfig::default();
-        config.dynamic_camera_id = Some(4);
+        let config = CameraConfig { dynamic_camera_id: Some(4), ..Default::default() };
         let args = build_scrcpy_args("10.0.0.1:5555", &config);
         assert!(args.contains(&"--camera-id=4".into()));
         assert!(!args.contains(&"--turn-screen-off".into()));

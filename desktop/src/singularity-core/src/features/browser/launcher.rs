@@ -1,38 +1,43 @@
-use crate::bridge::ShellBridge;
+use crate::bridge::DeviceBridge;
 use crate::error::Result;
+use crate::host::HostBridge;
 
-pub fn build_launch_command(url: &str) -> String {
-    let escaped_url = url.replace('\'', "'\\''");
-    format!(
-        "am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '{}'",
-        escaped_url
-    )
+pub async fn launch_url_on_device(device: &DeviceBridge, url: &str) -> Result<()> {
+    device.shell().open_url(url).await
 }
 
-pub async fn launch_url_on_device(shell: &ShellBridge, url: &str) -> Result<()> {
-    let cmd = build_launch_command(url);
-    shell.exec_command(&cmd).await?;
-    Ok(())
+pub async fn launch_url_on_host(host: &HostBridge, url: &str) -> Result<()> {
+    host.launcher().open_url(url).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use async_trait::async_trait;
+    use std::sync::Arc;
+    use tokio::sync::Mutex;
+    use crate::bridge::{DeviceInfo, ShellBridge, ShellCommandRunner};
 
-    #[test]
-    fn test_build_launch_command_escapes_single_quotes() {
-        let cmd = build_launch_command("https://example.com/test?a='b'");
-        assert_eq!(
-            cmd,
-            "am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d 'https://example.com/test?a='\\''b'\\'''"
-        );
+    struct CapturingRunner { cmds: Mutex<Vec<String>> }
+
+    #[async_trait]
+    impl ShellCommandRunner for CapturingRunner {
+        async fn exec_command(&self, command: &str) -> Result<String> {
+            self.cmds.lock().await.push(command.to_string());
+            Ok(String::new())
+        }
     }
 
     #[tokio::test]
-    async fn test_launch_url_executes_on_shell_bridge() {
-        let shell = ShellBridge::new();
-        let res = launch_url_on_device(&shell, "https://example.com").await;
-        assert!(res.is_ok());
+    async fn launch_url_on_device_delegates_through_shell_bridge() {
+        let runner = Arc::new(CapturingRunner { cmds: Mutex::new(Vec::new()) });
+        let shell = Arc::new(ShellBridge::with_runner(runner.clone()));
+        let info = DeviceInfo { serial: "s".into(), model: "m".into(), android_version: "16".into() };
+        let device = DeviceBridge::unrooted(info, shell, None);
+
+        launch_url_on_device(&device, "https://example.com").await.unwrap();
+        let cmds = runner.cmds.lock().await;
+        assert_eq!(cmds.len(), 1);
+        assert!(cmds[0].contains("https://example.com"));
     }
 }
-

@@ -43,6 +43,7 @@ object AppBridgeState {
     val pendingLockRequest = AtomicBoolean(false)
     val pendingLogoutRequest = AtomicBoolean(false)
     val pendingLoginRequest = AtomicBoolean(false)
+    val pendingPhoneUnlockedSignal = AtomicBoolean(false)
     val pendingPowerAction = AtomicReference<String?>(null)
     val pendingOpenUrl = AtomicReference<String?>(null)
     val fileServerUrl = MutableStateFlow<String>("http://127.0.0.1:8920")
@@ -60,6 +61,7 @@ object AppBridgeState {
         pendingLockRequest.set(false)
         pendingLogoutRequest.set(false)
         pendingLoginRequest.set(false)
+        pendingPhoneUnlockedSignal.set(false)
         pendingPowerAction.set(null)
         pendingOpenUrl.set(null)
         isCameraStreaming.value = false
@@ -103,6 +105,7 @@ object AppBridgeState {
     }
 
     fun requestPcUnlock() { pendingUnlockRequest.set(true) }
+    fun markPhoneUnlocked() { pendingPhoneUnlockedSignal.set(true) }
     fun requestPcLock() {
         pendingLockRequest.set(true)
         isLockingPc.value = true

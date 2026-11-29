@@ -10,9 +10,10 @@ use crate::bridge::DeviceBridge;
 use crate::error::Result;
 use crate::event::DeviceEvent;
 use crate::feature::{
-    CommandResponse, Feature, FeatureCommand, FeatureRequirements, FeatureState,
+    CommandResponse, Feature, FeatureCommand, FeatureContext, FeatureRequirements, FeatureState,
     FeatureStatus, RequirementLevel,
 };
+use crate::host::HostBridge;
 
 pub struct CameraFeature {
     config: FeatureCameraConfig,
@@ -20,30 +21,18 @@ pub struct CameraFeature {
 }
 
 impl CameraFeature {
-    pub fn new(config: FeatureCameraConfig) -> Self {
-        Self { config, state: CameraState::new() }
-    }
-
-    pub fn state(&self) -> &CameraState {
-        &self.state
-    }
+    pub fn new(config: FeatureCameraConfig) -> Self { Self { config, state: CameraState::new() } }
+    pub fn state(&self) -> &CameraState { &self.state }
 }
 
 impl Default for CameraFeature {
-    fn default() -> Self {
-        Self::new(FeatureCameraConfig::default())
-    }
+    fn default() -> Self { Self::new(FeatureCameraConfig::default()) }
 }
 
 #[async_trait]
 impl Feature for CameraFeature {
-    fn id(&self) -> &'static str {
-        "camera"
-    }
-
-    fn name(&self) -> &'static str {
-        "Continuity Camera"
-    }
+    fn id(&self) -> &'static str { "camera" }
+    fn name(&self) -> &'static str { "Continuity Camera" }
 
     fn requirements(&self) -> FeatureRequirements {
         FeatureRequirements {
@@ -62,23 +51,19 @@ impl Feature for CameraFeature {
         FeatureStatus { id: self.id().into(), name: self.name().into(), state }
     }
 
-    async fn on_connected(&mut self, _device: &DeviceBridge) -> Result<()> {
-        Ok(())
-    }
+    async fn on_connected(&mut self, _device: &DeviceBridge, _host: &HostBridge) -> Result<()> { Ok(()) }
 
-    async fn on_disconnected(&mut self) -> Result<()> {
+    async fn on_disconnected(&mut self, host: &HostBridge) -> Result<()> {
+        let _ = host.camera().stop().await;
         self.state.set_active(false);
         self.state.set_torch(false);
         Ok(())
     }
 
-    async fn on_event(&mut self, _event: &DeviceEvent, _device: &DeviceBridge) -> Result<()> {
-        Ok(())
-    }
+    async fn on_event(&mut self, _event: &DeviceEvent, _ctx: &FeatureContext<'_>) -> Result<()> { Ok(()) }
 
-    async fn on_command(&mut self, cmd: &FeatureCommand, _device: &DeviceBridge) -> Result<CommandResponse> {
-        let handler = handler::CameraCommandHandler::new(&self.state);
-        handler.handle(cmd)
+    async fn on_command(&mut self, cmd: &FeatureCommand, ctx: &FeatureContext<'_>) -> Result<CommandResponse> {
+        handler::CameraCommandHandler::new(&self.state).handle(cmd, ctx).await
     }
 }
 
@@ -94,23 +79,17 @@ mod tests {
         assert_eq!(feature.id(), "camera");
         assert_eq!(feature.status().state, FeatureState::Inactive);
 
-        let info = DeviceInfo {
-            serial: "test".into(),
-            model: "test".into(),
-            android_version: "16".into(),
-        };
+        let info = DeviceInfo { serial: "test".into(), model: "test".into(), android_version: "16".into() };
         let device = DeviceBridge::unrooted(info, Arc::new(ShellBridge::new()), None);
+        let host = HostBridge::noop();
 
-        let cmd = FeatureCommand {
-            target_feature: "camera".into(),
-            action: "start".into(),
-            payload: serde_json::Value::Null,
-        };
-        let resp = feature.on_command(&cmd, &device).await.unwrap();
-        assert!(matches!(resp, CommandResponse::Ok(_)));
+        feature.on_connected(&device, &host).await.unwrap();
+        let ctx = FeatureContext::new(Some(&device), &host);
+        feature.on_command(&FeatureCommand {
+            target_feature: "camera".into(), action: "start".into(), payload: serde_json::Value::Null,
+        }, &ctx).await.unwrap();
         assert_eq!(feature.status().state, FeatureState::Active);
-
-        feature.on_disconnected().await.unwrap();
+        feature.on_disconnected(&host).await.unwrap();
         assert_eq!(feature.status().state, FeatureState::Inactive);
     }
 }

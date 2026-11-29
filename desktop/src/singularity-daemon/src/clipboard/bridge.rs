@@ -1,169 +1,227 @@
-// singularity: allow-large-file (test suite)
-use std::sync::{Arc, Mutex};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::broadcast::{error::RecvError, Receiver};
-use singularity_core::features::clipboard::{compute_hash, EchoRingBuffer};
-use singularity_protocol::{encode_set_clipboard, TYPE_ACK_CLIPBOARD, TYPE_CLIPBOARD_EVENT};
-use crate::error::Result;
+use tokio::sync::watch;
+use crate::error::{DaemonError, Result};
 use crate::wayland::WaylandClipboardWriter;
+use super::pending::ClipboardSyncState;
+use super::wire::{read_device_packet, send_set_clipboard, ScrcpyDevicePacket};
 
+pub const CLIPBOARD_ACK_TIMEOUT: Duration = Duration::from_secs(3);
+
+pub type LocalClipWriter = Arc<dyn Fn(&str) + Send + Sync>;
+
+fn default_wayland_writer() -> LocalClipWriter {
+    Arc::new(|text: &str| {
+        if let Err(e) = WaylandClipboardWriter::write_text(text) {
+            tracing::warn!(target: "clipboard_bridge", error = %e, "Failed to inject clip into Wayland");
+        }
+    })
+}
+
+/// Synchronizes clipboard text bidirectionally across a scrcpy stream with ACK verification.
 pub struct ClipboardBridge {
-    echo_buffer: Arc<Mutex<EchoRingBuffer>>,
+    state: Arc<ClipboardSyncState>,
+    ack_timeout: Duration,
+    local_writer: LocalClipWriter,
 }
 
 impl ClipboardBridge {
-    pub fn new() -> Self {
-        Self {
-            echo_buffer: Arc::new(Mutex::new(EchoRingBuffer::default())),
-        }
+    pub fn with_state(state: Arc<ClipboardSyncState>) -> Self {
+        Self { state, ack_timeout: CLIPBOARD_ACK_TIMEOUT, local_writer: default_wayland_writer() }
     }
 
-    /// Runs bidirectional clipboard synchronization between Wayland and scrcpy-server TCP stream.
-    pub async fn run(
-        &self,
-        local_rx: Receiver<String>,
-        read_half: OwnedReadHalf,
-        write_half: OwnedWriteHalf,
-    ) -> Result<()> {
-        let echo_tx = Arc::clone(&self.echo_buffer);
-        let echo_rx = Arc::clone(&self.echo_buffer);
-
-        let tx_task = tokio::spawn(async move {
-            Self::pc_to_phone_loop(local_rx, write_half, echo_tx).await
-        });
-
-        let rx_task = tokio::spawn(async move {
-            Self::phone_to_pc_loop(read_half, echo_rx).await
-        });
-
-        tokio::select! {
-            res = tx_task => tracing::warn!(target: "clipboard_bridge", res = ?res, "PC->Phone task ended"),
-            res = rx_task => tracing::warn!(target: "clipboard_bridge", res = ?res, "Phone->PC task ended"),
-        }
-
-        Ok(())
+    #[cfg(test)]
+    pub(crate) fn with_test_writer(state: Arc<ClipboardSyncState>, ack_timeout: Duration, local_writer: LocalClipWriter) -> Self {
+        Self { state, ack_timeout, local_writer }
     }
 
-    async fn pc_to_phone_loop(
-        mut local_rx: Receiver<String>,
-        mut writer: OwnedWriteHalf,
-        echo_buf: Arc<Mutex<EchoRingBuffer>>,
+    /// Runs bidirectional clipboard synchronization over an active scrcpy TCP session.
+    pub async fn run(&self, read_half: OwnedReadHalf, write_half: OwnedWriteHalf, dead_link: watch::Receiver<u64>) -> Result<()> {
+        self.run_io(read_half, write_half, dead_link).await
+    }
+
+    /// Socket-agnostic runner supporting both production TCP streams and in-memory duplex tests.
+    pub async fn run_io<R, W>(&self, reader: R, writer: W, mut dead_link: watch::Receiver<u64>) -> Result<()>
+    where
+        R: AsyncRead + Unpin + Send + 'static,
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        let tx_state = Arc::clone(&self.state);
+        let rx_state = Arc::clone(&self.state);
+        let ack_timeout = self.ack_timeout;
+        let local_writer = Arc::clone(&self.local_writer);
+
+        let mut tx_task = tokio::spawn(async move { Self::pc_to_phone_loop(tx_state, writer, ack_timeout).await });
+        let mut rx_task = tokio::spawn(async move { Self::phone_to_pc_loop(rx_state, reader, local_writer).await });
+
+        let outcome = tokio::select! {
+            res = &mut tx_task => res.map_err(|e| DaemonError::AdbTunnel(format!("PC->Phone task panicked: {e}")))?,
+            res = &mut rx_task => res.map_err(|e| DaemonError::AdbTunnel(format!("Phone->PC task panicked: {e}")))?,
+            _ = dead_link.changed() => Err(DaemonError::AdbTunnel("ADB dead-link reset signaled".into())),
+        };
+
+        tx_task.abort();
+        rx_task.abort();
+        self.state.clear_in_flight();
+        outcome
+    }
+
+    async fn pc_to_phone_loop<W: AsyncWrite + Unpin>(
+        state: Arc<ClipboardSyncState>,
+        mut writer: W,
+        ack_timeout: Duration,
     ) -> Result<()> {
+        let mut local_rx = state.subscribe_local();
         let mut seq = 1u64;
+        let mut last_attempted_gen = 0u64;
+
         loop {
-            let text = match local_rx.recv().await {
-                Ok(t) => t,
-                Err(RecvError::Lagged(skipped)) => {
-                    tracing::debug!(target: "clipboard_bridge", skipped = skipped, "Broadcast receiver lagged; continuing");
-                    continue;
-                }
-                Err(RecvError::Closed) => break,
+            let Some((gen, text)) = state.next_to_send(last_attempted_gen) else {
+                if local_rx.changed().await.is_err() { break; }
+                continue;
             };
 
-            let hash = compute_hash(&text);
-            {
-                let mut buf = echo_buf.lock().unwrap();
-                if buf.is_echo(hash) {
-                    tracing::debug!(target: "clipboard_bridge", hash = hash, "Echo suppressed: local copy originated from phone");
-                    continue;
-                }
-                buf.record(hash);
+            last_attempted_gen = gen;
+            let mut ack_rx = state.subscribe_ack();
+            state.mark_in_flight(seq, gen, &text);
+            if let Err(e) = send_set_clipboard(&mut writer, seq, &text).await {
+                state.clear_in_flight();
+                return Err(e);
             }
-
-            let packet = encode_set_clipboard(seq, false, &text);
-            writer.write_all(&packet).await?;
-            writer.flush().await?;
+            if tokio::time::timeout(ack_timeout, wait_for_ack(&state, &mut ack_rx, seq)).await.is_err() {
+                state.clear_in_flight();
+                return Err(DaemonError::AdbTunnel(format!("Clipboard ACK timed out for seq {seq}")));
+            }
             tracing::info!(target: "clipboard_bridge", seq = seq, len = text.len(), "Synced: Wayland -> Android");
-            seq = seq.wrapping_add(1);
+            seq = seq.wrapping_add(1).max(1);
         }
         Ok(())
     }
 
-    async fn phone_to_pc_loop(
-        mut reader: OwnedReadHalf,
-        echo_buf: Arc<Mutex<EchoRingBuffer>>,
+    async fn phone_to_pc_loop<R: AsyncRead + Unpin>(
+        state: Arc<ClipboardSyncState>,
+        mut reader: R,
+        local_writer: LocalClipWriter,
     ) -> Result<()> {
-        let mut type_buf = [0u8; 1];
-        while reader.read_exact(&mut type_buf).await.is_ok() {
-            match type_buf[0] {
-                TYPE_CLIPBOARD_EVENT => {
-                    let mut len_buf = [0u8; 4];
-                    reader.read_exact(&mut len_buf).await?;
-                    let len = u32::from_be_bytes(len_buf) as usize;
-
-                    let mut text_buf = vec![0u8; len];
-                    reader.read_exact(&mut text_buf).await?;
-                    let text = String::from_utf8_lossy(&text_buf).into_owned();
-
-                    let hash = compute_hash(&text);
-                    {
-                        let mut buf = echo_buf.lock().unwrap();
-                        if buf.is_echo(hash) {
-                            tracing::debug!(target: "clipboard_bridge", hash = hash, "Echo suppressed: remote clip originated from PC");
-                            continue;
-                        }
-                        buf.record(hash);
+        while let Some(pkt) = read_device_packet(&mut reader).await? {
+            match pkt {
+                ScrcpyDevicePacket::Clipboard(text) => {
+                    if !state.accept_remote_clip(&text) {
+                        tracing::debug!(target: "clipboard_bridge", "Echo suppressed: remote clip originated from PC");
+                        continue;
                     }
-
-                    if let Err(e) = WaylandClipboardWriter::write_text(&text) {
-                        tracing::warn!(target: "clipboard_bridge", error = %e, "Failed to inject clip into Wayland");
-                    } else {
-                        tracing::info!(target: "clipboard_bridge", len = text.len(), "Synced: Android -> Wayland");
-                    }
+                    local_writer(&text);
+                    tracing::info!(target: "clipboard_bridge", len = text.len(), "Synced: Android -> Wayland");
                 }
-                TYPE_ACK_CLIPBOARD => {
-                    let mut seq_buf = [0u8; 8];
-                    reader.read_exact(&mut seq_buf).await?;
-                    let seq = u64::from_be_bytes(seq_buf);
+                ScrcpyDevicePacket::Ack(seq) => {
+                    state.confirm_ack(seq);
                     tracing::trace!(target: "clipboard_bridge", seq = seq, "Received clipboard ack from phone");
                 }
-                other => {
-                    tracing::trace!(target: "clipboard_bridge", opcode = other, "Received other scrcpy device message");
+                ScrcpyDevicePacket::Other(op) => {
+                    tracing::trace!(target: "clipboard_bridge", opcode = op, "Received other scrcpy message");
                 }
             }
         }
         Ok(())
+    }
+}
+
+async fn wait_for_ack(state: &ClipboardSyncState, ack_rx: &mut watch::Receiver<u64>, seq: u64) {
+    while !state.is_ack_resolved(seq) {
+        if ack_rx.changed().await.is_err() { break; }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+    use singularity_protocol::TYPE_ACK_CLIPBOARD;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    #[test]
-    fn bridge_initializes_with_empty_echo_buffer() {
-        let bridge = ClipboardBridge::new();
-        let buf = bridge.echo_buffer.lock().unwrap();
-        assert!(!buf.is_echo(999));
+    fn decode_set_packet(buf: &[u8]) -> (u8, u64, String) {
+        let opcode = buf[0];
+        let seq = u64::from_be_bytes(buf[1..9].try_into().unwrap());
+        let len = u32::from_be_bytes(buf[10..14].try_into().unwrap()) as usize;
+        let text = String::from_utf8(buf[14..14 + len].to_vec()).unwrap();
+        (opcode, seq, text)
     }
 
     #[tokio::test]
-    async fn pc_to_phone_suppresses_recorded_echo_hash() {
-        let bridge = ClipboardBridge::new();
-        let text = "Duplicate payload";
-        let hash = compute_hash(text);
-        bridge.echo_buffer.lock().unwrap().record(hash);
+    async fn offline_pending_clip_replays_immediately_on_connect_and_acks() {
+        let state = Arc::new(ClipboardSyncState::new());
+        assert!(state.submit_local("copied-while-screen-off"));
 
-        let (tx, rx) = tokio::sync::broadcast::channel(4);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
+        let captured = Arc::new(Mutex::new(Vec::<String>::new()));
+        let cap_clone = Arc::clone(&captured);
+        let bridge = ClipboardBridge::with_test_writer(Arc::clone(&state), Duration::from_secs(2), Arc::new(move |t| cap_clone.lock().unwrap().push(t.to_string())));
 
-        let client = tokio::net::TcpStream::connect(addr).await.unwrap();
-        let (server, _) = listener.accept().await.unwrap();
+        let (client, server) = tokio::io::duplex(4096);
+        let (cr, cw) = tokio::io::split(client);
+        let (mut sr, mut sw) = tokio::io::split(server);
+        let (_dead_tx, dead_rx) = watch::channel(0u64);
 
-        let (_, writer) = client.into_split();
-        let (mut server_reader, _) = server.into_split();
+        let runner = tokio::spawn(async move { bridge.run_io(cr, cw, dead_rx).await });
 
-        tx.send(text.to_string()).unwrap();
-        drop(tx);
+        let mut hdr = [0u8; 14];
+        sr.read_exact(&mut hdr).await.unwrap();
+        let len = u32::from_be_bytes(hdr[10..14].try_into().unwrap()) as usize;
+        let mut payload = vec![0u8; len];
+        sr.read_exact(&mut payload).await.unwrap();
+        let full = [hdr.as_slice(), payload.as_slice()].concat();
+        let (op, seq, text) = decode_set_packet(&full);
+        assert_eq!(op, singularity_protocol::TYPE_SET_CLIPBOARD);
+        assert_eq!(text, "copied-while-screen-off");
 
-        let echo_buf = Arc::clone(&bridge.echo_buffer);
-        let _ = ClipboardBridge::pc_to_phone_loop(rx, writer, echo_buf).await;
+        let mut ack = vec![TYPE_ACK_CLIPBOARD];
+        ack.extend_from_slice(&seq.to_be_bytes());
+        sw.write_all(&ack).await.unwrap();
+        sw.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(state.next_to_send(0).is_none());
 
-        // Verify zero bytes were written to server stream because echo was suppressed
-        let mut buf = Vec::new();
-        server_reader.read_to_end(&mut buf).await.unwrap();
-        assert!(buf.is_empty(), "Server should not receive any data when echo is suppressed");
+        drop(sw);
+        drop(sr);
+        let _ = runner.await.unwrap();
+        assert!(captured.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ack_timeout_aborts_stalled_session_and_preserves_pending_clip() {
+        let state = Arc::new(ClipboardSyncState::new());
+        let bridge = ClipboardBridge::with_test_writer(Arc::clone(&state), Duration::from_secs(3), Arc::new(|_| {}));
+
+        let (client, server) = tokio::io::duplex(4096);
+        let (cr, cw) = tokio::io::split(client);
+        let (mut sr, _sw) = tokio::io::split(server);
+        let (_dead_tx, dead_rx) = watch::channel(0u64);
+
+        let runner = tokio::spawn(async move { bridge.run_io(cr, cw, dead_rx).await });
+        assert!(state.submit_local("stalled-clip"));
+
+        let mut discard = [0u8; 26];
+        sr.read_exact(&mut discard).await.unwrap();
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_secs(4)).await;
+
+        let res = runner.await.unwrap();
+        assert!(res.is_err());
+        assert_eq!(state.next_to_send(0).unwrap().1, "stalled-clip");
+    }
+
+    #[tokio::test]
+    async fn dead_link_signal_terminates_idle_session() {
+        let state = Arc::new(ClipboardSyncState::new());
+        let bridge = ClipboardBridge::with_test_writer(Arc::clone(&state), Duration::from_secs(3), Arc::new(|_| {}));
+
+        let (client, _server) = tokio::io::duplex(1024);
+        let (cr, cw) = tokio::io::split(client);
+        let (dead_tx, dead_rx) = watch::channel(0u64);
+
+        let runner = tokio::spawn(async move { bridge.run_io(cr, cw, dead_rx).await });
+        dead_tx.send(1).unwrap();
+        assert!(runner.await.unwrap().is_err());
     }
 }

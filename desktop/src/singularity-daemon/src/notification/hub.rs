@@ -138,6 +138,7 @@ mod tests {
             id: "msg_123".into(), package_name: "com.whatsapp".into(), app_name: "WhatsApp".into(),
             title: "Bob".into(), text: "Hello".into(), timestamp: 100, is_clearable: true,
             can_reply: true, actions: vec![], icon_base64: None, group_key: None,
+            ..Default::default()
         };
         hub.post_phone_notification(p_notif, false).await;
         assert_eq!(hub.resolve_phone_id("whatsapp").await, "msg_123");

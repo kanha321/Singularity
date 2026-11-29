@@ -95,7 +95,7 @@ mod tests {
             locked: Arc::new(AtomicBool::new(false)),
             inhibited: Arc::new(AtomicBool::new(false)),
         };
-        let tracker = InputActivityTracker::start();
+        let tracker = InputActivityTracker::new_offline();
         let mut mgr = ProximityLockManager::with_delay(tracker.clone(), Duration::from_millis(50));
 
         mgr.on_connected(&adapter).await;

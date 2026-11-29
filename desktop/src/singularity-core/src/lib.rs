@@ -3,12 +3,18 @@ pub mod error;
 pub mod event;
 pub mod feature;
 pub mod features;
+pub mod host;
 
-pub use self::bridge::{AppBridge, Bridge, DeviceBridge, DeviceInfo, RootBridge, ShellBridge};
+pub use self::bridge::{AppBridge, AppTransport, Bridge, DeviceBridge, DeviceInfo, RootBridge, ShellBridge};
 pub use self::error::{CoreError, Result};
 pub use self::event::DeviceEvent;
 pub use self::feature::{
-    CommandResponse, Feature, FeatureCommand, FeatureRegistry, FeatureRequirements,
+    CommandResponse, Feature, FeatureCommand, FeatureContext, FeatureRegistry, FeatureRequirements,
     FeatureState, FeatureStatus, RequirementLevel,
 };
-pub use self::features::{BiometricFeature, CallingFeature, ClipboardFeature, StorageFeature};
+pub use self::features::{
+    builtin_registry, AudioFeature, BiometricFeature, BrowserFeature, CallingFeature,
+    CameraFeature, ClipboardFeature, FindFeature, MediaFeature, NotificationFeature,
+    SessionPowerFeature, StorageFeature,
+};
+pub use self::host::HostBridge;

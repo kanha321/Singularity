@@ -1,6 +1,11 @@
 package com.kanhaji.singularity.service.bridge
 
+import android.app.KeyguardManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.kanhaji.singularity.biometric.BiometricAuthActivity
 import com.kanhaji.singularity.feature.auth.data.AuthSettingsManager
@@ -188,6 +193,19 @@ object AppBridgeStreamHandler {
 
         val locked = json.optBoolean("locked", false)
         val loggedIn = json.optBoolean("logged_in", json.optBoolean("isLoggedIn", false))
+        AppBridgePayloadHelper.parseRefreshClipboard(json)?.let { refreshText ->
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    val km = context.getSystemService(KeyguardManager::class.java)
+                    if (km?.isKeyguardLocked != true) {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText(null, refreshText))
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Clipboard refresh failed: ${e.message}")
+                }
+            }
+        }
         LockTransitionHelper.handleLockTransition(context, locked, loggedIn)
         val friendlyName = com.kanhaji.singularity.util.DeviceIdentityHelper.getFriendlyDeviceName(context)
         return AppBridgePayloadHelper.buildLockResponse(locked, loggedIn, deviceName = friendlyName)

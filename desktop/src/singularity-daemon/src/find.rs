@@ -27,11 +27,11 @@ pub fn is_ringing() -> bool {
     IS_RINGING.load(Ordering::SeqCst)
 }
 
-/// Attempts a fast direct TCP trigger on port 2828 if phone IP is reachable over local Wi-Fi.
+/// Attempts a fast direct TCP trigger if phone IP is reachable over local Wi-Fi.
 pub async fn send_direct_tcp_ring(ip_or_addr: &str, ring: bool) {
     let ip = ip_or_addr.split(':').next().unwrap_or(ip_or_addr);
     if ip == "auto" || ip.is_empty() { return; }
-    let target = format!("{}:2828", ip);
+    let target = format!("{ip}:{}", singularity_protocol::constants::DIRECT_FIND_TCP_PORT);
     if let Ok(mut stream) = tokio::time::timeout(std::time::Duration::from_millis(500), TcpStream::connect(&target)).await.unwrap_or(Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "timeout"))) {
         let payload = serde_json::json!({
             "action": "find_device",

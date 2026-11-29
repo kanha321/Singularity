@@ -146,7 +146,7 @@ For a detailed breakdown of the exact scope, boundaries, and portability level o
   - Spawns the modern ADB FUSE driver (`madbfs`) with `--root=/sdcard` pointing to `/mnt/phone`.
   - Runs under the native Android `shell` UID 2000 context, completely bypassing Scoped Storage / SAF restrictions without requiring root.
   - 100% Termux-free and zero phone-side binary footprint.
-  - Optional system root mounting: Can mount full root filesystem (`/`) to `/mnt/root` when requested on rooted devices.
+  - Rooted system mount: On rooted devices (`RootBridge` active via KernelSU/Magisk), automatically starts an elevated `madbfs-server` instance on port `23238` and mounts the full root filesystem (`/`) to `/mnt/root` alongside `/mnt/phone`.
   - Automatically unmounts active mounts via `fusermount3 -u -z` when the phone disconnects or the daemon terminates.
   - Can be toggled via `--auto-mount=false` in `DaemonConfig` or managed on-demand via `singularity mount` / `singularity unmount`.
 
@@ -222,3 +222,21 @@ For a detailed breakdown of the exact scope, boundaries, and portability level o
 ### 7.3 CLI & IPC URL Dispatcher
 - **What it does:** Allows sending links to open on the phone directly from the Arch Linux terminal, scripts, or window manager keybinds.
 - **Command:** `singularity open-url <url>` (or `singularity open <url>`).
+
+---
+
+## 8. Two-Way Notification Sync & Automated 2FA / OTP Auto-Copy
+
+### 8.1 Unredacted Sensitive Notification Sync
+- **What it does:** Delivers full Android notification titles and bodies to desktop notifications — including `MessagingStyle` threads and Android 15+ sensitive/2FA notifications — while masking content (`"•••••• (Locked)"`) whenever the desktop screen is locked.
+- **How it works:**
+  - `ShellBridge::grant_notification_permissions` provisions the `COMPANION_DEVICE_COMPUTER` role (`GRANTED_BY_ROLE`), `RECEIVE_SENSITIVE_NOTIFICATIONS` app-op, and `RECEIVE_SMS` / `READ_SMS` permissions on connect under standard ADB shell (UID 2000) with zero root required.
+  - Android `NotificationTextExtractor` inspects `EXTRA_MESSAGES` (`MessagingStyle`), `EXTRA_BIG_TEXT`, `EXTRA_TEXT`, and redaction placeholders (`isSensitive`, `isRedacted`), alongside `SmsOtpReceiver` for direct multipart SMS arrival.
+  - When a notification arrives redacted, `NotificationFeature` resolves the unredacted payload through `ShellBridge::read_unredacted_notification` (`dumpsys notification --noredact`) before posting to the desktop.
+
+### 8.2 Pluggable 2FA / OTP Auto-Copy (`OtpAutoCopyFeature`)
+- **What it does:** Extracts verification codes from incoming sensitive/2FA notifications, copies the OTP directly to the desktop Wayland clipboard when unlocked, and raises a confirmation alert without leaving OTP extraction coupled to clipboard internals.
+- **How it works:**
+  - `OtpAutoCopyFeature` (`features/otp.rs`) runs a 4-stage scored extractor (`otp/extractor.rs`: `Copy` action-button matching, intent keyword gate, currency/date/account/unit disqualifiers, proximity scoring, and 60s TTL deduplication).
+  - Emits `DeviceEvent::OtpReceived` across the feature bus so `ClipboardFeature` updates Wayland clipboard asynchronously while suppressing clipboard writes whenever the laptop is locked.
+  - Supports runtime inspection and toggling via `singularity feature otp status` / `set_enabled`.

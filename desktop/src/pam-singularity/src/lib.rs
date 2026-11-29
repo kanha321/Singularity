@@ -80,7 +80,7 @@ async fn authenticate_user(username: &str, service: &str, timeout_secs: u32) -> 
     let _ = std::io::stderr().flush();
 
     tokio::select! {
-        auth_res = client.authenticate_biometric_streaming(&reason, timeout_secs, |event| {
+        auth_res = client.authenticate_biometric_outcome(&reason, timeout_secs, |event| {
             match event {
                 singularity_client::AuthProgressEvent::Ready { device_name } => {
                     if let Some(d) = device_name { dev = d; }
@@ -99,12 +99,19 @@ async fn authenticate_user(username: &str, service: &str, timeout_secs: u32) -> 
                 }
             }
         }) => {
-            if let Ok(true) = auth_res {
-                eprintln!("\r\x1b[2K📱 Touch fingerprint on {}... \x1b[32m✔ Approved!\x1b[0m", dev);
-                PAM_SUCCESS
-            } else {
-                eprintln!("\r\x1b[2K📱 Biometric authentication canceled or timed out.");
-                PAM_IGNORE
+            match auth_res {
+                Ok(out) if out.success => {
+                    eprintln!("\r\x1b[2K📱 Touch fingerprint on {}... \x1b[32m✔ Approved!\x1b[0m", dev);
+                    PAM_SUCCESS
+                }
+                Ok(out) => {
+                    eprintln!("\r\x1b[2K{}", format_auth_failure(out.reason.as_deref()));
+                    PAM_IGNORE
+                }
+                Err(e) => {
+                    eprintln!("\r\x1b[2K{}", format_auth_failure(Some(&e.to_string())));
+                    PAM_IGNORE
+                }
             }
         }
         _ = watcher.wait_for_key() => {
@@ -115,12 +122,24 @@ async fn authenticate_user(username: &str, service: &str, timeout_secs: u32) -> 
     }
 }
 
+fn format_auth_failure(reason: Option<&str>) -> String {
+    match reason.map(str::trim).filter(|r| !r.is_empty()) {
+        Some(r) if !matches!(r.to_ascii_lowercase().as_str(), "timeout" | "timed out" | "cancelled" | "canceled" | "user canceled") => {
+            format!("📱 Biometric verification failed: {r}")
+        }
+        _ => "📱 Biometric authentication canceled or timed out.".into(),
+    }
+}
+
 fn is_login_service(service: &str) -> bool {
     let s = service.to_lowercase();
     s.contains("greetd") || s.contains("login")
 }
 
 /// Sets PAM credentials (no-op for Singularity biometric module).
+///
+/// # Safety
+/// Must only be invoked by the Linux PAM runtime with valid PAM handle pointers.
 #[no_mangle]
 pub unsafe extern "C" fn pam_sm_setcred(
     _pamh: *mut PamHandle, _flags: c_int, _argc: c_int, _argv: *const *const c_char,
@@ -145,5 +164,19 @@ mod tests {
         assert!(is_login_service("system-local-login"));
         assert!(!is_login_service("sudo"));
         assert!(!is_login_service("hyprlock"));
+    }
+
+    #[test]
+    fn format_auth_failure_preserves_diagnostic_reason() {
+        let msg = format_auth_failure(Some("Device key mismatch (run 'singularity pair' to resync)"));
+        assert!(msg.contains("Device key mismatch"));
+        assert!(!msg.contains("canceled or timed out"));
+    }
+
+    #[test]
+    fn format_auth_failure_handles_timeout_and_cancel() {
+        assert_eq!(format_auth_failure(None), "📱 Biometric authentication canceled or timed out.");
+        assert_eq!(format_auth_failure(Some("timeout")), "📱 Biometric authentication canceled or timed out.");
+        assert_eq!(format_auth_failure(Some("User canceled")), "📱 Biometric authentication canceled or timed out.");
     }
 }

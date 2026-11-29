@@ -13,9 +13,10 @@ use crate::bridge::DeviceBridge;
 use crate::error::Result;
 use crate::event::DeviceEvent;
 use crate::feature::{
-    CommandResponse, Feature, FeatureCommand, FeatureRequirements, FeatureState,
+    CommandResponse, Feature, FeatureCommand, FeatureContext, FeatureRequirements, FeatureState,
     FeatureStatus, RequirementLevel,
 };
+use crate::host::HostBridge;
 
 pub struct ClipboardFeature {
     config: ClipboardConfig,
@@ -23,29 +24,17 @@ pub struct ClipboardFeature {
 }
 
 impl ClipboardFeature {
-    pub fn new(config: ClipboardConfig) -> Self {
-        Self {
-            config,
-            state: ClipboardState::new(),
-        }
-    }
+    pub fn new(config: ClipboardConfig) -> Self { Self { config, state: ClipboardState::new() } }
 }
 
 impl Default for ClipboardFeature {
-    fn default() -> Self {
-        Self::new(ClipboardConfig::default())
-    }
+    fn default() -> Self { Self::new(ClipboardConfig::default()) }
 }
 
 #[async_trait]
 impl Feature for ClipboardFeature {
-    fn id(&self) -> &'static str {
-        "clipboard"
-    }
-
-    fn name(&self) -> &'static str {
-        "Universal Clipboard"
-    }
+    fn id(&self) -> &'static str { "clipboard" }
+    fn name(&self) -> &'static str { "Universal Clipboard" }
 
     fn requirements(&self) -> FeatureRequirements {
         FeatureRequirements {
@@ -59,43 +48,44 @@ impl Feature for ClipboardFeature {
         FeatureStatus {
             id: self.id().into(),
             name: self.name().into(),
-            state: if self.config.enabled {
-                FeatureState::Active
-            } else {
-                FeatureState::Inactive
-            },
+            state: if self.config.enabled { FeatureState::Active } else { FeatureState::Inactive },
         }
     }
 
-    async fn on_connected(&mut self, _device: &DeviceBridge) -> Result<()> {
+    async fn on_connected(&mut self, _device: &DeviceBridge, _host: &HostBridge) -> Result<()> {
         self.state = ClipboardState::new();
-        tracing::info!(target: "clipboard", "Clipboard feature initialized");
         Ok(())
     }
 
-    async fn on_disconnected(&mut self) -> Result<()> {
+    async fn on_disconnected(&mut self, _host: &HostBridge) -> Result<()> {
         self.state = ClipboardState::new();
-        tracing::info!(target: "clipboard", "Clipboard feature reset on disconnect");
         Ok(())
     }
 
-    async fn on_event(&mut self, event: &DeviceEvent, _device: &DeviceBridge) -> Result<()> {
-        if let DeviceEvent::ClipboardChanged { text, sequence: _ } = event {
-            let hash = handler::compute_hash(text);
-            self.state.record_sync(hash);
-            tracing::info!(target: "clipboard", len = text.len(), "Received clip from device");
-        }
-        Ok(())
-    }
-
-    async fn on_command(&mut self, cmd: &FeatureCommand, device: &DeviceBridge) -> Result<CommandResponse> {
-        if cmd.action == "set_clipboard" {
-            if let Some(text) = cmd.payload.as_str() {
-                handler::handle_push_to_device(text, &self.config, &mut self.state, device).await?;
-                return Ok(CommandResponse::Ok(serde_json::json!({ "success": true })));
+    async fn on_event(&mut self, event: &DeviceEvent, ctx: &FeatureContext<'_>) -> Result<()> {
+        match event {
+            DeviceEvent::ClipboardChanged { text, sequence: _ }
+            | DeviceEvent::OtpReceived { code: text, sender: _ } => {
+                handler::handle_remote_clip(text, &self.config, &mut self.state, ctx.host).await?;
             }
+            _ => {}
         }
-        Ok(CommandResponse::Unsupported)
+        Ok(())
+    }
+
+    async fn on_command(&mut self, cmd: &FeatureCommand, ctx: &FeatureContext<'_>) -> Result<CommandResponse> {
+        match cmd.action.as_str() {
+            "set_clipboard" => {
+                if let Some(text) = cmd.payload.as_str().or_else(|| cmd.payload.get("text").and_then(|v| v.as_str())) {
+                    handler::handle_push_to_device(text, &self.config, &mut self.state, ctx.device, ctx.host).await?;
+                    return Ok(CommandResponse::Ok(serde_json::json!({ "success": true })));
+                }
+                Ok(CommandResponse::Err("Missing clipboard text".into()))
+            }
+            "pause" => { self.state.is_paused = true; Ok(CommandResponse::Ok(serde_json::json!({ "paused": true }))) }
+            "resume" => { self.state.is_paused = false; Ok(CommandResponse::Ok(serde_json::json!({ "paused": false }))) }
+            _ => Ok(CommandResponse::Unsupported),
+        }
     }
 }
 
@@ -111,17 +101,16 @@ mod tests {
         assert_eq!(feature.id(), "clipboard");
         assert_eq!(feature.status().state, FeatureState::Active);
 
-        let info = DeviceInfo {
-            serial: "test".into(),
-            model: "test".into(),
-            android_version: "16".into(),
-        };
+        let info = DeviceInfo { serial: "test".into(), model: "test".into(), android_version: "16".into() };
         let device = DeviceBridge::unrooted(info, Arc::new(ShellBridge::new()), None);
+        let host = HostBridge::noop();
+        let ctx = FeatureContext::new(Some(&device), &host);
 
-        assert!(feature.on_connected(&device).await.is_ok());
-        let event = DeviceEvent::ClipboardChanged { text: "hello".into(), sequence: 1 };
-        assert!(feature.on_event(&event, &device).await.is_ok());
+        feature.on_connected(&device, &host).await.unwrap();
+        feature.on_event(&DeviceEvent::ClipboardChanged { text: "hello".into(), sequence: 1 }, &ctx).await.unwrap();
         assert_eq!(feature.state.clips_synced, 1);
-        assert!(feature.on_disconnected().await.is_ok());
+        feature.on_event(&DeviceEvent::OtpReceived { code: "582910".into(), sender: "GitHub".into() }, &ctx).await.unwrap();
+        assert_eq!(feature.state.clips_synced, 2);
+        feature.on_disconnected(&host).await.unwrap();
     }
 }

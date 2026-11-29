@@ -6,7 +6,6 @@ use tokio::sync::RwLock;
 use crate::error::{DaemonError, Result};
 
 pub const PHONE_SINK_NAME: &str = "singularity_phone_sink";
-pub const DEFAULT_AUDIO_SERVER_PORT: u16 = 8921;
 
 pub async fn ensure_phone_sink() -> Result<()> {
     let out = Command::new("pactl").args(["-f", "json", "list", "sinks"]).output().await.map_err(DaemonError::Io)?;
@@ -67,13 +66,12 @@ pub fn start_audio_server(active_device: Arc<RwLock<String>>, port: u16) -> toki
 
         let adb_dev = Arc::clone(&active_device);
         tokio::spawn(async move {
+            use crate::transport::{AdbTransport, SystemAdbTransport};
+            let adb = SystemAdbTransport;
             loop {
                 let current_dev = adb_dev.read().await.clone();
                 if current_dev != "auto" {
-                    let _ = Command::new("adb")
-                        .args(["-s", &current_dev, "reverse", &format!("tcp:{port}"), &format!("tcp:{port}")])
-                        .status()
-                        .await;
+                    let _ = adb.reverse_tcp(&current_dev, port).await;
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             }
@@ -96,6 +94,7 @@ pub fn start_audio_server(active_device: Arc<RwLock<String>>, port: u16) -> toki
 #[cfg(test)]
 mod tests {
     use super::*;
+    use singularity_protocol::constants::DEFAULT_AUDIO_SERVER_PORT;
 
     #[test]
     fn test_phone_sink_constants() {

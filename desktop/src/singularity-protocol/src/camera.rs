@@ -106,6 +106,17 @@ impl Default for CameraStatus {
     }
 }
 
+/// Physical or logical camera lens discovered on the Android device.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiscoveredCamera {
+    pub id: u32,
+    pub facing: String,
+    pub resolution: (u32, u32),
+    pub focal_length: f32,
+    pub fov_degrees: f32,
+    pub is_logical: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

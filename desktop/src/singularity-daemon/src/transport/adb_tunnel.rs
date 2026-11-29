@@ -14,6 +14,7 @@ pub enum TunnelTarget {
 pub struct AdbTunnel {
     serial: String,
     target: TunnelTarget,
+    auto_cleanup: bool,
 }
 
 impl AdbTunnel {
@@ -57,8 +58,17 @@ impl AdbTunnel {
 
     /// Establishes dynamic port forwarding over ADB to a target device abstract socket (tcp:0 -> localabstract:NAME).
     pub async fn open(serial: &str, abstract_socket: &str) -> Result<Self> {
+        Self::open_remote(serial, &format!("localabstract:{abstract_socket}")).await
+    }
+
+    /// Establishes dynamic port forwarding over ADB to a target device TCP loopback port (tcp:0 -> tcp:PORT).
+    pub async fn open_tcp(serial: &str, remote_port: u16) -> Result<Self> {
+        Self::open_remote(serial, &format!("tcp:{remote_port}")).await
+    }
+
+    async fn open_remote(serial: &str, remote_spec: &str) -> Result<Self> {
         let output = Command::new("adb")
-            .args(["-s", serial, "forward", "tcp:0", &format!("localabstract:{}", abstract_socket)])
+            .args(["-s", serial, "forward", "tcp:0", remote_spec])
             .output().await?;
 
         if !output.status.success() {
@@ -66,8 +76,8 @@ impl AdbTunnel {
             return Err(DaemonError::AdbTunnel(format!("Failed forward: {}", stderr.trim())));
         }
         let port = parse_forward_port(&String::from_utf8_lossy(&output.stdout))?;
-        tracing::info!(target: "adb_tunnel", serial = %serial, port = port, abstract_socket = %abstract_socket, "ADB port forward established");
-        Ok(Self { serial: serial.to_string(), target: TunnelTarget::Tcp(port) })
+        tracing::info!(target: "adb_tunnel", serial = %serial, port = port, remote = %remote_spec, "ADB port forward established");
+        Ok(Self { serial: serial.to_string(), target: TunnelTarget::Tcp(port), auto_cleanup: true })
     }
 
     pub fn local_port(&self) -> u16 {
@@ -93,6 +103,9 @@ impl AdbTunnel {
 
 impl Drop for AdbTunnel {
     fn drop(&mut self) {
+        if !self.auto_cleanup {
+            return;
+        }
         let target_str = match &self.target {
             TunnelTarget::Tcp(port) if *port != 0 => format!("tcp:{}", port),
             TunnelTarget::Unix(path) => {
@@ -134,7 +147,7 @@ mod tests {
 
     #[test]
     fn tunnel_target_accessors_match_type() {
-        let tcp = AdbTunnel { serial: "test".into(), target: TunnelTarget::Tcp(42007) };
+        let tcp = AdbTunnel { serial: "test".into(), target: TunnelTarget::Tcp(42007), auto_cleanup: false };
         assert_eq!(tcp.local_port(), 42007);
         assert_eq!(tcp.socket_path(), None);
     }

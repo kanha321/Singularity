@@ -86,5 +86,15 @@ class AppBridgeStateTest {
         AppBridgeState.requestStopCamera()
         assertThat(AppBridgeState.pendingCameraAction.get()).isEqualTo("stop")
     }
+
+    @Test
+    fun markPhoneUnlocked_setsPendingFlag_clearedOnDisconnect() {
+        AppBridgeState.isPcConnected.value = true
+        AppBridgeState.markPhoneUnlocked()
+        assertThat(AppBridgeState.pendingPhoneUnlockedSignal.get()).isTrue()
+
+        AppBridgeState.resetPcDisconnected(null)
+        assertThat(AppBridgeState.pendingPhoneUnlockedSignal.get()).isFalse()
+    }
 }
 

@@ -10,9 +10,10 @@ use crate::bridge::DeviceBridge;
 use crate::error::Result;
 use crate::event::DeviceEvent;
 use crate::feature::{
-    CommandResponse, Feature, FeatureCommand, FeatureRequirements, FeatureState,
+    CommandResponse, Feature, FeatureCommand, FeatureContext, FeatureRequirements, FeatureState,
     FeatureStatus, RequirementLevel,
 };
+use crate::host::HostBridge;
 
 pub struct CallingFeature {
     config: CallingConfig,
@@ -20,29 +21,17 @@ pub struct CallingFeature {
 }
 
 impl CallingFeature {
-    pub fn new(config: CallingConfig) -> Self {
-        Self {
-            config,
-            state: CallingState::new(),
-        }
-    }
+    pub fn new(config: CallingConfig) -> Self { Self { config, state: CallingState::new() } }
 }
 
 impl Default for CallingFeature {
-    fn default() -> Self {
-        Self::new(CallingConfig::default())
-    }
+    fn default() -> Self { Self::new(CallingConfig::default()) }
 }
 
 #[async_trait]
 impl Feature for CallingFeature {
-    fn id(&self) -> &'static str {
-        "calling"
-    }
-
-    fn name(&self) -> &'static str {
-        "Desktop Calling"
-    }
+    fn id(&self) -> &'static str { "calling" }
+    fn name(&self) -> &'static str { "Desktop Calling" }
 
     fn requirements(&self) -> FeatureRequirements {
         FeatureRequirements {
@@ -56,44 +45,32 @@ impl Feature for CallingFeature {
         FeatureStatus {
             id: self.id().into(),
             name: self.name().into(),
-            state: if self.config.enabled {
-                FeatureState::Active
-            } else {
-                FeatureState::Inactive
-            },
+            state: if self.config.enabled { FeatureState::Active } else { FeatureState::Inactive },
         }
     }
 
-    async fn on_connected(&mut self, _device: &DeviceBridge) -> Result<()> {
+    async fn on_connected(&mut self, _device: &DeviceBridge, _host: &HostBridge) -> Result<()> {
         self.state = CallingState::new();
-        tracing::info!(target: "calling", "Calling feature connected");
         Ok(())
     }
 
-    async fn on_disconnected(&mut self) -> Result<()> {
+    async fn on_disconnected(&mut self, _host: &HostBridge) -> Result<()> {
         self.state = CallingState::new();
-        tracing::info!(target: "calling", "Calling feature reset on disconnect");
         Ok(())
     }
 
-    async fn on_event(&mut self, event: &DeviceEvent, _device: &DeviceBridge) -> Result<()> {
+    async fn on_event(&mut self, event: &DeviceEvent, _ctx: &FeatureContext<'_>) -> Result<()> {
         match event {
-            DeviceEvent::IncomingCall { caller, .. } => {
-                self.state.set_ringing(caller.clone());
-            }
-            DeviceEvent::CallStateChanged { state } => {
-                if state == "IDLE" {
-                    self.state.set_idle();
-                } else if state == "OFFHOOK" {
-                    self.state.set_active();
-                }
-            }
+            DeviceEvent::IncomingCall { caller, .. } => self.state.set_ringing(caller.clone()),
+            DeviceEvent::CallStateChanged { state } if state == "IDLE" => self.state.set_idle(),
+            DeviceEvent::CallStateChanged { state } if state == "OFFHOOK" => self.state.set_active(),
             _ => {}
         }
         Ok(())
     }
 
-    async fn on_command(&mut self, cmd: &FeatureCommand, device: &DeviceBridge) -> Result<CommandResponse> {
+    async fn on_command(&mut self, cmd: &FeatureCommand, ctx: &FeatureContext<'_>) -> Result<CommandResponse> {
+        let device = ctx.require_device()?;
         match cmd.action.as_str() {
             "accept_call" => {
                 handler::handle_accept_call(&mut self.state, device).await?;
@@ -117,23 +94,18 @@ mod tests {
     #[tokio::test]
     async fn calling_feature_lifecycle_and_incoming_call() {
         let mut feature = CallingFeature::default();
-        let info = DeviceInfo {
-            serial: "test".into(),
-            model: "test".into(),
-            android_version: "16".into(),
-        };
+        let info = DeviceInfo { serial: "s".into(), model: "m".into(), android_version: "16".into() };
         let device = DeviceBridge::unrooted(info, Arc::new(ShellBridge::new()), None);
+        let host = HostBridge::noop();
+        let ctx = FeatureContext::new(Some(&device), &host);
 
-        let event = DeviceEvent::IncomingCall { caller: "Alice".into(), number: "123".into() };
-        feature.on_event(&event, &device).await.unwrap();
+        feature.on_connected(&device, &host).await.unwrap();
+        feature.on_event(&DeviceEvent::IncomingCall { caller: "Alice".into(), number: "123".into() }, &ctx).await.unwrap();
         assert_eq!(feature.state.active_caller.as_deref(), Some("Alice"));
 
-        let cmd = FeatureCommand {
-            target_feature: "calling".into(),
-            action: "accept_call".into(),
-            payload: serde_json::Value::Null,
-        };
-        assert!(matches!(feature.on_command(&cmd, &device).await.unwrap(), CommandResponse::Ok(_)));
+        feature.on_command(&FeatureCommand {
+            target_feature: "calling".into(), action: "accept_call".into(), payload: serde_json::Value::Null,
+        }, &ctx).await.unwrap();
         assert!(feature.state.is_in_call);
     }
 }

@@ -1,5 +1,7 @@
+pub mod app;
 pub mod audio;
 pub mod camera;
+pub mod constants;
 pub mod device;
 pub mod error;
 pub mod event;
@@ -9,8 +11,12 @@ pub mod notification;
 pub mod scrcpy;
 pub mod status;
 
+pub use self::app::{
+    AppAuthOutcome, AppAuthRequest, DevicePairingInfo, FeatureAppEvent, InboundAppSync,
+    OutboundAppSync,
+};
 pub use self::audio::{ActiveAudioRouteInfo, AudioRouteCommand, AudioSinkInfo};
-pub use self::camera::{CameraConfig, CameraLens, CameraResolution, CameraStatus};
+pub use self::camera::{CameraConfig, CameraLens, CameraResolution, CameraStatus, DiscoveredCamera};
 pub use self::device::{DeviceEntry, DeviceInfo};
 pub use self::error::{ProtocolError, Result};
 pub use self::event::DeviceEvent;

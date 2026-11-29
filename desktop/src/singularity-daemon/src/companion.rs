@@ -1,14 +1,12 @@
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
-use tokio::process::Command;
+use singularity_core::DeviceBridge;
 use crate::assets;
+use crate::transport::{AdbTransport, AdbTunnel, SystemAdbTransport};
 
-pub async fn ensure_deployed(serial: &str) -> bool {
-    let check = Command::new("adb")
-        .args(["-s", serial, "shell", "ls", assets::COMPANION_REMOTE_PATH])
-        .output().await;
-    if check.map(|o| o.status.success()).unwrap_or(false) {
+pub async fn ensure_deployed(device: &DeviceBridge, adb: &dyn AdbTransport) -> bool {
+    if device.shell().check_path_exists(assets::COMPANION_REMOTE_PATH).await.unwrap_or(false) {
         return true;
     }
     let temp = match tempfile::NamedTempFile::new() {
@@ -18,37 +16,27 @@ pub async fn ensure_deployed(serial: &str) -> bool {
     if std::fs::write(temp.path(), assets::COMPANION_BYTES).is_err() {
         return false;
     }
-    Command::new("adb")
-        .args(["-s", serial, "push", temp.path().to_str().unwrap_or(""), assets::COMPANION_REMOTE_PATH])
-        .status().await.map(|s| s.success()).unwrap_or(false)
+    adb.push_file(&device.info.serial, temp.path(), assets::COMPANION_REMOTE_PATH).await.is_ok()
 }
 
-pub async fn launch(serial: &str) -> bool {
-    let cmd = format!("CLASSPATH={} nohup app_process / SingularityCompanion >/dev/null 2>&1 &", assets::COMPANION_REMOTE_PATH);
-    Command::new("adb")
-        .args(["-s", serial, "shell", &cmd])
-        .status().await.map(|s| s.success()).unwrap_or(false)
+pub async fn launch(device: &DeviceBridge) -> bool {
+    device.shell().launch_companion_dex(assets::COMPANION_REMOTE_PATH).await.is_ok()
 }
 
 pub async fn send_command(serial: &str, req: &str) -> Option<String> {
-    let fwd = Command::new("adb")
-        .args(["-s", serial, "forward", "tcp:0", &format!("tcp:{}", assets::COMPANION_PORT)])
-        .output().await.ok()?;
-    if !fwd.status.success() { return None; }
-    let port_str = String::from_utf8_lossy(&fwd.stdout);
-    let port = port_str.trim().lines().next()?.parse::<u16>().ok()?;
-
-    let res = tokio::time::timeout(Duration::from_millis(800), async {
+    let tunnel = AdbTunnel::open_tcp(serial, assets::COMPANION_PORT).await.ok()?;
+    let port = tunnel.local_port();
+    tokio::time::timeout(Duration::from_millis(800), async {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).await.ok()?;
         stream.write_all(format!("{}\n", req).as_bytes()).await.ok()?;
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         reader.read_line(&mut line).await.ok()?;
         Some(line)
-    }).await.ok().flatten();
-
-    let _ = Command::new("adb").args(["-s", serial, "forward", "--remove", &format!("tcp:{}", port)]).status().await;
-    res
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 pub async fn ping(serial: &str) -> bool {
@@ -64,19 +52,20 @@ pub async fn disconnect_cleanup(serial: &str, app_foreground: bool) -> Option<St
     send_command(serial, &req).await
 }
 
-pub async fn setup(serial: &str) {
-    if !ensure_deployed(serial).await {
+pub async fn setup(device: &DeviceBridge) {
+    let adb = SystemAdbTransport;
+    if !ensure_deployed(device, &adb).await {
         tracing::warn!(target: "companion", "Failed to deploy companion DEX");
         return;
     }
-    if ping(serial).await {
+    if ping(&device.info.serial).await {
         tracing::info!(target: "companion", "Companion already active on device");
         return;
     }
-    launch(serial).await;
+    launch(device).await;
     for _ in 0..5 {
         tokio::time::sleep(Duration::from_millis(150)).await;
-        if ping(serial).await {
+        if ping(&device.info.serial).await {
             tracing::info!(target: "companion", "Companion successfully started and verified");
             return;
         }
@@ -87,10 +76,26 @@ pub async fn setup(serial: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use async_trait::async_trait;
+    use std::path::Path;
+    use std::sync::Arc;
+    use singularity_core::bridge::{DeviceInfo, ShellBridge};
+
+    struct FakeAdb;
+    #[async_trait]
+    impl AdbTransport for FakeAdb {
+        async fn devices_list(&self) -> crate::error::Result<String> { Ok(String::new()) }
+        async fn device_state(&self, _s: &str) -> crate::error::Result<String> { Ok("device".into()) }
+        async fn forward_tcp(&self, _s: &str, _r: &str) -> crate::error::Result<u16> { Ok(12345) }
+        async fn reverse_tcp(&self, _s: &str, _p: u16) -> crate::error::Result<()> { Ok(()) }
+        async fn push_file(&self, _s: &str, _l: &Path, _r: &str) -> crate::error::Result<()> { Ok(()) }
+    }
 
     #[tokio::test]
-    #[ignore]
-    async fn test_companion_live_device() {
-        assert!(ping("10.229.40.89:5555").await);
+    async fn ensure_deployed_checks_shell_bridge_without_real_adb() {
+        let info = DeviceInfo { serial: "s".into(), model: "m".into(), android_version: "16".into() };
+        let device = DeviceBridge::unrooted(info, Arc::new(ShellBridge::new()), None);
+        assert!(ensure_deployed(&device, &FakeAdb).await);
+        assert!(launch(&device).await);
     }
 }

@@ -1,11 +1,14 @@
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
+use singularity_core::bridge::ShellBridge;
 use crate::assets::SCRCPY_SERVER_REMOTE_PATH;
 use crate::deployer::ServerDeployer;
 use crate::error::{DaemonError, Result};
 use super::adb_tunnel::AdbTunnel;
+use super::runner::AdbShellRunner;
 
 pub struct ScrcpySession {
     pub _tunnel: AdbTunnel,
@@ -17,6 +20,9 @@ pub struct ScrcpySession {
 impl ScrcpySession {
     /// Ensures scrcpy-server.jar is deployed on device, launches server, and establishes TCP connection.
     pub async fn connect(serial: &str) -> Result<Self> {
+        let _ = ShellBridge::with_runner(Arc::new(AdbShellRunner::new(serial)))
+            .cleanup_clipboard_server()
+            .await;
         Self::ensure_server_deployed(serial).await?;
 
         let tunnel = AdbTunnel::open(serial, "scrcpy").await?;

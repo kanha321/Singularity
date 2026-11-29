@@ -98,8 +98,7 @@ mod tests {
 
     #[test]
     fn snooze_detects_future_timestamp() {
-        let mut settings = CachedAuthSettings::default();
-        settings.snooze_until = u64::MAX;
+        let settings = CachedAuthSettings { snooze_until: u64::MAX, ..Default::default() };
         assert!(settings.is_snoozed());
     }
 }

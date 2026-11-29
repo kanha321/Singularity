@@ -4,8 +4,8 @@ pub const SCRCPY_SERVER_BYTES: &[u8] = include_bytes!("../../../../assets/scrcpy
 /// Version string matching the bundled scrcpy-server bytecode
 pub const SCRCPY_SERVER_VERSION: &str = "5.0.1";
 
-/// Canonical destination path on the Android device
-pub const SCRCPY_SERVER_REMOTE_PATH: &str = "/data/local/tmp/scrcpy-server.jar";
+/// Canonical destination path on the Android device (isolated from upstream scrcpy CLI CleanUp)
+pub const SCRCPY_SERVER_REMOTE_PATH: &str = "/data/local/tmp/singularity-scrcpy-server.jar";
 
 /// Embedded companion bytecode (DEX) running on Android.
 pub const COMPANION_BYTES: &[u8] = include_bytes!("../../../../assets/singularity-companion.dex");
@@ -45,7 +45,7 @@ mod tests {
     #[test]
     fn constants_are_consistent() {
         assert_eq!(SCRCPY_SERVER_VERSION, "5.0.1");
-        assert_eq!(SCRCPY_SERVER_REMOTE_PATH, "/data/local/tmp/scrcpy-server.jar");
+        assert_eq!(SCRCPY_SERVER_REMOTE_PATH, "/data/local/tmp/singularity-scrcpy-server.jar");
         assert_eq!(COMPANION_REMOTE_PATH, "/data/local/tmp/singularity-companion.dex");
         assert_eq!(COMPANION_PORT, 2830);
         assert!(!COMPANION_BYTES.is_empty());

@@ -97,5 +97,27 @@ class AppBridgePayloadHelperTest {
         assertThat(resp.getBoolean("logged_in")).isFalse()
         assertThat(resp.has("phone_media")).isFalse()
     }
+
+    @Test
+    fun buildLockResponse_whenPhoneUnlockedSignaled_emitsFlagOnce() {
+        AppBridgeState.markPhoneUnlocked()
+
+        val first = AppBridgePayloadHelper.buildLockResponse(locked = false, loggedIn = true, phoneMedia = null, authSettingsJson = null, phoneLocked = true)
+        val second = AppBridgePayloadHelper.buildLockResponse(locked = false, loggedIn = true, phoneMedia = null, authSettingsJson = null, phoneLocked = false)
+
+        assertThat(first.getBoolean("phone_unlocked")).isTrue()
+        assertThat(first.getBoolean("phone_locked")).isTrue()
+        assertThat(second.has("phone_unlocked")).isFalse()
+        assertThat(second.getBoolean("phone_locked")).isFalse()
+    }
+
+    @Test
+    fun parseRefreshClipboard_validOrEmpty_handlesCleanly() {
+        val valid = JSONObject().put("refresh_clipboard", "otp-123456")
+        val empty = JSONObject().put("refresh_clipboard", "")
+        assertThat(AppBridgePayloadHelper.parseRefreshClipboard(valid)).isEqualTo("otp-123456")
+        assertThat(AppBridgePayloadHelper.parseRefreshClipboard(empty)).isNull()
+        assertThat(AppBridgePayloadHelper.parseRefreshClipboard(JSONObject())).isNull()
+    }
 }
 

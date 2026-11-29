@@ -1,8 +1,16 @@
 use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::sync::RwLock;
+use singularity_core::{FeatureRegistry, HostBridge};
+use crate::transport::{AdbTransport, SharedDeviceBridge, SystemAdbTransport};
 
-pub fn start_file_server(active_device: Arc<RwLock<String>>, port: u16) -> tokio::task::JoinHandle<()> {
+pub fn start_file_server(
+    active_device: Arc<RwLock<String>>,
+    registry: Arc<FeatureRegistry>,
+    device_bridge: SharedDeviceBridge,
+    host_bridge: Arc<HostBridge>,
+    port: u16,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let addr = format!("0.0.0.0:{}", port);
         let listener = match TcpListener::bind(&addr).await {
@@ -18,13 +26,11 @@ pub fn start_file_server(active_device: Arc<RwLock<String>>, port: u16) -> tokio
 
         let adb_dev = Arc::clone(&active_device);
         tokio::spawn(async move {
+            let adb = SystemAdbTransport;
             loop {
                 let current_dev = adb_dev.read().await.clone();
                 if current_dev != "auto" {
-                    let _ = tokio::process::Command::new("adb")
-                        .args(["-s", &current_dev, "reverse", "tcp:8920", "tcp:8920"])
-                        .status()
-                        .await;
+                    let _ = adb.reverse_tcp(&current_dev, port).await;
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             }
@@ -33,9 +39,11 @@ pub fn start_file_server(active_device: Arc<RwLock<String>>, port: u16) -> tokio
         loop {
             match listener.accept().await {
                 Ok((stream, _peer)) => {
-                    let dev = Arc::clone(&active_device);
+                    let reg = Arc::clone(&registry);
+                    let dev = Arc::clone(&device_bridge);
+                    let host = Arc::clone(&host_bridge);
                     tokio::spawn(async move {
-                        let _ = super::router::handle_http_connection(stream, dev).await;
+                        let _ = super::router::handle_http_connection(stream, reg, dev, host).await;
                     });
                 }
                 Err(e) => {

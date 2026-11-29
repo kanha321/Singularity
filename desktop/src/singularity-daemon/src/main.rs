@@ -6,11 +6,13 @@ mod camera;
 mod clipboard;
 pub mod companion;
 mod config;
+mod constants;
 pub mod crypto;
 mod deployer;
 mod error;
 mod file_server;
 pub mod find;
+mod host_adapters;
 mod lock_watcher;
 mod media;
 pub mod notification;
@@ -25,8 +27,9 @@ use std::sync::Arc;
 use clap::Parser;
 use config::DaemonConfig;
 use server::IpcServer;
-use singularity_core::{BiometricFeature, CallingFeature, ClipboardFeature, FeatureRegistry, StorageFeature};
+use singularity_protocol::constants::{DEFAULT_AUDIO_SERVER_PORT, DEFAULT_FILE_SERVER_PORT};
 use singleton::SingletonLock;
+use tokio::sync::Mutex;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
@@ -45,77 +48,76 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!("⚠️  SIMULATE NON-ROOT ACTIVE: DeviceBridge will treat target as unrooted (root: None)");
     }
 
-    let (clip_tx, _) = tokio::sync::broadcast::channel::<String>(32);
-
-    let mut reg = FeatureRegistry::new();
-    reg.register(Box::new(ClipboardFeature::default()));
-    reg.register(Box::new(CallingFeature::default()));
-    reg.register(Box::new(StorageFeature::default()));
-    reg.register(Box::new(BiometricFeature::default()));
-    reg.register(Box::new(singularity_core::features::camera::CameraFeature::default()));
-    let registry = Arc::new(tokio::sync::RwLock::new(reg));
-
-    let storage_tunnel = Arc::new(tokio::sync::Mutex::new(None));
-    let active_mounts = Arc::new(tokio::sync::Mutex::new(Vec::new()));
-    let has_root = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let clip_sync = Arc::new(clipboard::ClipboardSyncState::new());
+    let (dead_link_tx, _) = tokio::sync::watch::channel(0u64);
+    let registry = Arc::new(singularity_core::builtin_registry());
+    let device_bridge = transport::new_shared_device_bridge();
     let active_device = Arc::new(tokio::sync::RwLock::new(config.adb_address.clone()));
 
+    let storage_tunnel = Arc::new(Mutex::new(None));
+    let active_mounts = Arc::new(Mutex::new(Vec::new()));
     let auth_cache = auth_cache::new_auth_cache();
     let camera = camera::CameraSupervisor::new();
+    let audio_worker = Arc::new(Mutex::new(audio::AudioWorker::new()));
+    let cached_sinks = Arc::new(Mutex::new(Vec::new()));
+    let media_sync = Arc::new(Mutex::new(lock_watcher::MediaSynchronizer::start().await));
+    let locker = lock_watcher::resolve_adapter(None).await;
+
+    let host_bridge = host_adapters::build_host_bridge(
+        Arc::clone(&device_bridge),
+        Arc::clone(&clip_sync),
+        Arc::clone(&locker),
+        camera,
+        audio_worker,
+        cached_sinks,
+        active_mounts,
+        storage_tunnel,
+        config.auto_mount,
+        media_sync,
+    );
 
     let server = IpcServer::bind(
         &socket_path,
-        clip_tx.clone(),
         Arc::clone(&registry),
+        Arc::clone(&device_bridge),
+        Arc::clone(&host_bridge),
         Arc::clone(&active_device),
-        Arc::clone(&storage_tunnel),
-        Arc::clone(&active_mounts),
-        Arc::clone(&has_root),
         Arc::clone(&auth_cache),
-        camera.clone(),
     )?;
 
-    let _watcher_handle = match wayland::start_wayland_watcher(clip_tx.clone()) {
+    let wayland_sync = Arc::clone(&clip_sync);
+    let _watcher_handle = match wayland::start_wayland_watcher(move |text| { wayland_sync.submit_local(text); }) {
         Ok(h) => { tracing::info!(target: "daemon", "Native Wayland clipboard watcher online"); Some(h) }
         Err(e) => { tracing::warn!(target: "daemon", error = %e, "Wayland clipboard watcher unavailable"); None }
     };
 
-    let _lock_handle = lock_watcher::start_lock_watcher(Arc::clone(&active_device), auth_cache, camera.clone());
-    let _file_server_handle = file_server::start_file_server(Arc::clone(&active_device), 8920);
-    let _audio_server_handle = audio::start_audio_server(Arc::clone(&active_device), audio::DEFAULT_AUDIO_SERVER_PORT);
+    let _lock_handle = lock_watcher::start_lock_watcher(
+        Arc::clone(&active_device), auth_cache, locker,
+        Arc::clone(&registry), Arc::clone(&device_bridge), Arc::clone(&host_bridge),
+        Arc::clone(&clip_sync), dead_link_tx.clone(),
+    );
+    let _file_server_handle = file_server::start_file_server(
+        Arc::clone(&active_device), Arc::clone(&registry), Arc::clone(&device_bridge),
+        Arc::clone(&host_bridge), DEFAULT_FILE_SERVER_PORT,
+    );
+    let _audio_server_handle = audio::start_audio_server(Arc::clone(&active_device), DEFAULT_AUDIO_SERVER_PORT);
     let _beacon_handle = transport::discovery::start_beacon_listener(Arc::clone(&active_device));
 
     let supervisor = supervisor::start_supervisor(
-        config.adb_address,
-        config.reconnect_interval_secs,
-        config.simulate_non_root,
-        config.auto_mount,
-        active_device,
-        registry,
-        clip_tx,
-        Arc::clone(&active_mounts),
-        Arc::clone(&storage_tunnel),
-        Arc::clone(&has_root),
+        config.adb_address, config.reconnect_interval_secs, config.simulate_non_root, config.auto_mount,
+        active_device, Arc::clone(&registry), device_bridge, Arc::clone(&host_bridge),
+        clip_sync, dead_link_tx,
     );
 
     tokio::select! {
         _ = server.accept_loop() => {},
         _ = supervisor => {},
-        _ = tokio::signal::ctrl_c() => {
-            tracing::info!("Received SIGINT, initiating graceful shutdown");
-        }
+        _ = tokio::signal::ctrl_c() => { tracing::info!("Received SIGINT, initiating graceful shutdown"); }
     }
 
-    let _ = camera.stop().await;
-
-    let mounts = active_mounts.lock().await.drain(..).collect::<Vec<_>>();
-    for mount in mounts {
-        let _ = storage::unmount_phone(&mount);
-    }
-
-    if socket_path.exists() {
-        let _ = std::fs::remove_file(&socket_path);
-    }
+    let _ = host_bridge.camera().stop().await;
+    let _ = host_bridge.storage().unmount().await;
+    if socket_path.exists() { let _ = std::fs::remove_file(&socket_path); }
 
     tracing::info!("Singularity Daemon stopped");
     Ok(())

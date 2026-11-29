@@ -3,15 +3,15 @@ use crate::error::Result;
 use crate::features::calling::state::CallingState;
 
 pub async fn handle_accept_call(state: &mut CallingState, device: &DeviceBridge) -> Result<()> {
-    tracing::info!(target: "calling_feature", "Accepting incoming call via telecom CLI");
-    device.shell().exec_command("telecom accept-call").await?;
+    tracing::info!(target: "calling_feature", "Accepting incoming call via ShellBridge");
+    device.shell().accept_call().await?;
     state.set_active();
     Ok(())
 }
 
 pub async fn handle_end_call(state: &mut CallingState, device: &DeviceBridge) -> Result<()> {
-    tracing::info!(target: "calling_feature", "Ending call via telecom CLI");
-    device.shell().exec_command("telecom end-call").await?;
+    tracing::info!(target: "calling_feature", "Ending call via ShellBridge");
+    device.shell().end_call().await?;
     state.set_idle();
     Ok(())
 }
@@ -25,11 +25,7 @@ mod tests {
     #[tokio::test]
     async fn accept_and_end_call_transition_state() {
         let mut state = CallingState::new();
-        let info = DeviceInfo {
-            serial: "test".into(),
-            model: "test".into(),
-            android_version: "16".into(),
-        };
+        let info = DeviceInfo { serial: "test".into(), model: "test".into(), android_version: "16".into() };
         let device = DeviceBridge::unrooted(info, Arc::new(ShellBridge::new()), None);
 
         assert!(handle_accept_call(&mut state, &device).await.is_ok());

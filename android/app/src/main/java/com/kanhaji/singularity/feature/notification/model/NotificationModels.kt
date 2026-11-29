@@ -33,7 +33,9 @@ data class PhoneNotification(
     val canReply: Boolean = false,
     val actions: List<NotificationButton> = emptyList(),
     val iconBase64: String? = null,
-    val groupKey: String? = null
+    val groupKey: String? = null,
+    val isSensitive: Boolean = false,
+    val isRedacted: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -49,6 +51,8 @@ data class PhoneNotification(
         put("actions", arr)
         if (iconBase64 != null) put("icon_base64", iconBase64)
         if (groupKey != null) put("group_key", groupKey)
+        put("is_sensitive", isSensitive)
+        put("is_redacted", isRedacted)
     }
 
     companion object {
@@ -71,7 +75,9 @@ data class PhoneNotification(
                 canReply = json.optBoolean("can_reply", false),
                 actions = actList,
                 iconBase64 = if (json.has("icon_base64")) json.optString("icon_base64") else null,
-                groupKey = if (json.has("group_key")) json.optString("group_key") else null
+                groupKey = if (json.has("group_key")) json.optString("group_key") else null,
+                isSensitive = json.optBoolean("is_sensitive", false),
+                isRedacted = json.optBoolean("is_redacted", false)
             )
         }
     }

@@ -38,6 +38,7 @@ class TestNotificationReceiver : BroadcastReceiver() {
         val title = intent.getStringExtra("title") ?: "Rahul"
         val text = intent.getStringExtra("text") ?: "Hey! Are you free?"
         val app = intent.getStringExtra("app") ?: "WhatsApp"
+        val sensitive = intent.getBooleanExtra("sensitive", false)
 
         // Action 1: Mark as read
         val markReadIntent = Intent(context, TestNotificationReceiver::class.java).apply {
@@ -100,6 +101,11 @@ class TestNotificationReceiver : BroadcastReceiver() {
             .addAction(replyAction)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .apply {
+                if (sensitive) {
+                    setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                }
+            }
             .build()
 
         nm.notify(NOTIF_ID, notif)

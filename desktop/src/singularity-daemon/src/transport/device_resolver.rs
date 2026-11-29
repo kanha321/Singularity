@@ -53,11 +53,11 @@ pub async fn resolve_active_device(configured: &str) -> Option<String> {
     super::discovery::purge_offline_devices(&stdout).await;
     let mut devices = parse_adb_devices(&stdout);
 
-    if configured != "auto" {
-        if devices.iter().any(|d| d == configured) || (configured.contains(':') && try_adb_connect(configured).await) {
-            super::discovery::save_last_known_device(configured);
-            return Some(configured.to_string());
-        }
+    if configured != "auto"
+        && (devices.iter().any(|d| d == configured) || (configured.contains(':') && try_adb_connect(configured).await))
+    {
+        super::discovery::save_last_known_device(configured);
+        return Some(configured.to_string());
     }
 
     if let Some(preferred) = super::pairing::get_preferred_device() {
@@ -106,6 +106,7 @@ pub async fn resolve_active_device(configured: &str) -> Option<String> {
     None
 }
 
+#[allow(dead_code)]
 pub async fn resolve_or_wait_device(active_device: &Arc<RwLock<String>>, max_wait_secs: u64) -> Option<String> {
     let current = active_device.read().await.clone();
     if current != "auto" {

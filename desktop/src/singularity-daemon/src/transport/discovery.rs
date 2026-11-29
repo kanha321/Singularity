@@ -81,11 +81,9 @@ pub fn start_beacon_listener(active_device: Arc<RwLock<String>>) -> tokio::task:
                         save_last_known_device(&target_addr);
 
                         let current = active_device.read().await.clone();
-                        if current == "auto" {
-                            if crate::transport::device_resolver::try_adb_connect(&target_addr).await {
-                                tracing::info!(target: "discovery", target_addr = %target_addr, "Auto-connected from UDP beacon");
-                                *active_device.write().await = target_addr;
-                            }
+                        if current == "auto" && crate::transport::device_resolver::try_adb_connect(&target_addr).await {
+                            tracing::info!(target: "discovery", target_addr = %target_addr, "Auto-connected from UDP beacon");
+                            *active_device.write().await = target_addr;
                         }
                     }
                 }

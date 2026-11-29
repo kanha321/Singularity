@@ -106,6 +106,7 @@ mod tests {
             id: "test_key".into(), package_name: "com.test".into(), app_name: "TestApp".into(),
             title: "Hello".into(), text: "World".into(), timestamp: 0, is_clearable: true,
             can_reply: true, actions: vec![], icon_base64: None, group_key: None,
+            ..Default::default()
         };
         let _id = sender.post_notification(&notif, 0, false).await;
     }

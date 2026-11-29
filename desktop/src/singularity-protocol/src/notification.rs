@@ -6,7 +6,7 @@ pub struct NotificationButton {
     pub label: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhoneNotification {
     pub id: String,
     pub package_name: String,
@@ -24,6 +24,10 @@ pub struct PhoneNotification {
     pub icon_base64: Option<String>,
     #[serde(default)]
     pub group_key: Option<String>,
+    #[serde(default)]
+    pub is_sensitive: bool,
+    #[serde(default)]
+    pub is_redacted: bool,
 }
 
 fn default_true() -> bool {
@@ -81,10 +85,17 @@ mod tests {
             }],
             icon_base64: Some("base64data".into()),
             group_key: Some("group123".into()),
+            is_sensitive: false,
+            is_redacted: false,
         };
         let json = serde_json::to_string(&notif).unwrap();
         let parsed: PhoneNotification = serde_json::from_str(&json).unwrap();
         assert_eq!(notif, parsed);
+
+        let legacy_json = r#"{"id":"1","package_name":"p","app_name":"A","title":"T","text":"B","timestamp":1}"#;
+        let legacy: PhoneNotification = serde_json::from_str(legacy_json).unwrap();
+        assert!(!legacy.is_sensitive);
+        assert!(!legacy.is_redacted);
     }
 
     #[test]

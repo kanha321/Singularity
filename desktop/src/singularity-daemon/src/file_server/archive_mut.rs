@@ -16,7 +16,7 @@ pub async fn delete_archive_entries(archive: &Path, internal_paths: &[String]) -
     for p in internal_paths { cmd.arg(p); }
     let out = cmd.output().await?;
     if !out.status.success() {
-        return Err(io::Error::new(io::ErrorKind::Other, String::from_utf8_lossy(&out.stderr).to_string()));
+        return Err(io::Error::other(String::from_utf8_lossy(&out.stderr).to_string()));
     }
     Ok(internal_paths.len())
 }
@@ -24,7 +24,7 @@ pub async fn delete_archive_entries(archive: &Path, internal_paths: &[String]) -
 pub async fn rename_archive_entry(archive: &Path, old_p: &str, new_p: &str) -> io::Result<()> {
     let out = Command::new("7z").arg("rn").arg(archive).arg(old_p).arg(new_p).output().await?;
     if !out.status.success() {
-        return Err(io::Error::new(io::ErrorKind::Other, String::from_utf8_lossy(&out.stderr).to_string()));
+        return Err(io::Error::other(String::from_utf8_lossy(&out.stderr).to_string()));
     }
     Ok(())
 }
@@ -39,7 +39,7 @@ pub async fn create_archive_folder(archive: &Path, internal_dir: &str) -> io::Re
 
     let out = Command::new("7z").arg("a").arg(archive).arg(leaf).current_dir(tmp.path()).output().await?;
     if !out.status.success() {
-        return Err(io::Error::new(io::ErrorKind::Other, String::from_utf8_lossy(&out.stderr).to_string()));
+        return Err(io::Error::other(String::from_utf8_lossy(&out.stderr).to_string()));
     }
     if leaf != clean {
         rename_archive_entry(archive, leaf, clean).await?;
@@ -56,7 +56,7 @@ pub async fn extract_entries_to(archive: &Path, internal_paths: &[String], dest_
     for p in internal_paths { cmd.arg(p); }
     let out = cmd.output().await?;
     if !out.status.success() {
-        return Err(io::Error::new(io::ErrorKind::Other, String::from_utf8_lossy(&out.stderr).to_string()));
+        return Err(io::Error::other(String::from_utf8_lossy(&out.stderr).to_string()));
     }
     for p in internal_paths {
         let src = tmp.path().join(p);
@@ -79,7 +79,7 @@ pub async fn add_paths_to_archive(sources: &[PathBuf], archive: &Path, internal_
         let parent = src.parent().unwrap_or_else(|| Path::new("."));
         let out = Command::new("7z").arg("a").arg(archive).arg(name).current_dir(parent).output().await?;
         if !out.status.success() {
-            return Err(io::Error::new(io::ErrorKind::Other, String::from_utf8_lossy(&out.stderr).to_string()));
+            return Err(io::Error::other(String::from_utf8_lossy(&out.stderr).to_string()));
         }
         if !clean_dest.is_empty() {
             let target = format!("{}/{}", clean_dest, name);

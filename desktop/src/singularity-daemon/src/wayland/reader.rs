@@ -12,7 +12,7 @@ const PREFERRED_CANDIDATES: &[&str] = &[
 ];
 
 /// Collects available plain-text MIME candidates in priority order.
-pub fn candidate_mime_types<'a>(mime_types: &'a [String]) -> Vec<&'a str> {
+pub fn candidate_mime_types(mime_types: &[String]) -> Vec<&str> {
     let mut candidates = Vec::new();
     for preferred in PREFERRED_CANDIDATES {
         if let Some(found) = mime_types.iter().find(|m| m.as_str() == *preferred) {

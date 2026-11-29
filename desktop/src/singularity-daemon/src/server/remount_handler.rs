@@ -1,64 +1,48 @@
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::RwLock;
+use singularity_core::{CommandResponse, FeatureCommand, FeatureContext, FeatureRegistry, HostBridge};
 use singularity_protocol::IpcResponse;
+use crate::transport::SharedDeviceBridge;
 
 pub async fn handle_remount(
-    active_device: &Arc<RwLock<String>>,
-    has_root: &Arc<AtomicBool>,
+    registry: &Arc<FeatureRegistry>,
+    device_bridge: &SharedDeviceBridge,
+    host_bridge: &Arc<HostBridge>,
     read_write: bool,
 ) -> IpcResponse {
-    let is_root = has_root.load(Ordering::SeqCst);
-    if !is_root {
-        return IpcResponse::Error(
-            "Device is not rooted (KernelSU/su required to remount system partitions)".into(),
-        );
-    }
-
-    let adb_address = match crate::transport::resolve_or_wait_device(active_device, 3).await {
-        Some(addr) => addr,
-        None => return IpcResponse::Error("No Android device detected on network".into()),
+    let dev_guard = device_bridge.read().await.clone();
+    let ctx = FeatureContext::new(dev_guard.as_deref(), host_bridge);
+    let cmd = FeatureCommand {
+        target_feature: "storage".into(),
+        action: "remount".into(),
+        payload: serde_json::json!({ "read_write": read_write }),
     };
-
-    let mode = if read_write { "rw" } else { "ro" };
-    let cmd = format!(
-        "mount -o remount,{0} / && mount -o remount,{0} /product 2>/dev/null; mount -o remount,{0} /vendor 2>/dev/null",
-        mode
-    );
-
-    let res = tokio::process::Command::new("adb")
-        .args(["-s", &adb_address, "shell", &format!("su -c '{}'", cmd)])
-        .status()
-        .await;
-
-    match res {
-        Ok(s) if s.success() => {
-            let desc = if read_write {
-                "read-write (rw)"
-            } else {
-                "read-only (ro)"
-            };
-            tracing::info!(target: "ipc_server", mode, "System partitions remounted successfully");
-            IpcResponse::Custom(serde_json::json!(desc))
-        }
-        Ok(s) => IpcResponse::Error(format!("Remount failed with exit code: {:?}", s.code())),
-        Err(e) => IpcResponse::Error(format!("Failed to execute remount command: {}", e)),
+    match registry.dispatch_command(&cmd, &ctx).await {
+        Ok(CommandResponse::Ok(val)) => IpcResponse::Custom(val),
+        Ok(CommandResponse::Err(e)) => IpcResponse::Error(e),
+        Ok(CommandResponse::Unsupported) => IpcResponse::Error("Remount action unsupported".into()),
+        Err(e) => IpcResponse::Error(e.to_string()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use singularity_core::bridge::{DeviceBridge, DeviceInfo, RootBridge, ShellBridge};
+    use crate::transport::new_shared_device_bridge;
 
     #[tokio::test]
-    async fn test_remount_rejects_unrooted_device() {
-        let active = Arc::new(RwLock::new("test".into()));
-        let root = Arc::new(AtomicBool::new(false));
-        let resp = handle_remount(&active, &root, true).await;
-        match resp {
-            IpcResponse::Error(e) => assert!(e.contains("not rooted")),
-            _ => panic!("Expected error for unrooted device"),
-        }
+    async fn test_remount_rejects_unrooted_device_and_accepts_rooted() {
+        let reg = Arc::new(singularity_core::builtin_registry());
+        let host = Arc::new(HostBridge::noop());
+        let info = DeviceInfo { serial: "test".into(), model: "m".into(), android_version: "16".into() };
+
+        let slot = new_shared_device_bridge();
+        *slot.write().await = Some(Arc::new(DeviceBridge::unrooted(info.clone(), Arc::new(ShellBridge::new()), None)));
+        let resp = handle_remount(&reg, &slot, &host, true).await;
+        assert!(matches!(resp, IpcResponse::Error(e) if e.contains("RootBridge")));
+
+        *slot.write().await = Some(Arc::new(DeviceBridge::new(info, Some(Arc::new(RootBridge::new())), Arc::new(ShellBridge::new()), None)));
+        let ok = handle_remount(&reg, &slot, &host, false).await;
+        assert!(matches!(ok, IpcResponse::Custom(v) if v == "read-only (ro)"));
     }
 }
-

@@ -62,20 +62,50 @@ object KeystoreManager {
         }
     }
 
+    internal fun isRecoverableKeystoreError(error: Throwable): Boolean =
+        error is android.security.keystore.KeyPermanentlyInvalidatedException ||
+            error is java.security.UnrecoverableKeyException ||
+            error is java.security.InvalidKeyException
+
+    internal fun <T : Any> recoverInvalidatedKey(
+        onWarn: (String) -> Unit,
+        block: (regenerate: Boolean) -> T?,
+    ): T? {
+        for (attempt in 0..1) {
+            val regenerate = attempt > 0
+            try {
+                val res = block(regenerate)
+                if (res != null) return res
+                if (!regenerate) {
+                    onWarn("Keystore key missing; regenerating keypair")
+                }
+            } catch (e: Exception) {
+                if (!regenerate && isRecoverableKeystoreError(e)) {
+                    onWarn("Keystore key invalidated (${e.javaClass.simpleName}); regenerating keypair")
+                    continue
+                }
+                onWarn("Failed creating BiometricPrompt.CryptoObject: ${e.message}")
+                return null
+            }
+        }
+        return null
+    }
+
     fun createBiometricCryptoObject(): BiometricPrompt.CryptoObject? {
-        return try {
+        return recoverInvalidatedKey(onWarn = { msg -> Log.w(TAG, msg) }) { regenerate ->
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (regenerate && keyStore.containsAlias(KEY_ALIAS)) {
+                keyStore.deleteEntry(KEY_ALIAS)
+            }
             if (!keyStore.containsAlias(KEY_ALIAS)) {
                 generateKeypair()
             }
-            val privateKey = keyStore.getKey(KEY_ALIAS, null) as? PrivateKey ?: return null
+            val privateKey = keyStore.getKey(KEY_ALIAS, null) as? PrivateKey
+                ?: return@recoverInvalidatedKey null
             val signature = Signature.getInstance(SIGN_ALGORITHM).apply {
                 initSign(privateKey)
             }
             BiometricPrompt.CryptoObject(signature)
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed creating BiometricPrompt.CryptoObject: ${e.message}")
-            null
         }
     }
 

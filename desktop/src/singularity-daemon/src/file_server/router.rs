@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
-use tokio::sync::RwLock;
+use singularity_core::{FeatureRegistry, HostBridge};
+use crate::transport::SharedDeviceBridge;
 use super::fs_ops::{list_directory, resolve_path};
 use super::stream::stream_file_response;
 #[allow(unused_imports)]
@@ -10,7 +11,9 @@ pub use super::query::{parse_query, url_decode};
 
 pub async fn handle_http_connection(
     mut stream: TcpStream,
-    active_device: Arc<RwLock<String>>,
+    registry: Arc<FeatureRegistry>,
+    device_bridge: SharedDeviceBridge,
+    host_bridge: Arc<HostBridge>,
 ) -> std::io::Result<()> {
     let (read_half, mut write_half) = stream.split();
     let mut reader = BufReader::new(read_half);
@@ -107,10 +110,10 @@ pub async fn handle_http_connection(
             super::browser_router::handle_browser_options(&mut write_half).await?;
         }
         ("POST", "/api/browser/open") => {
-            super::browser_router::handle_browser_post(&headers, &mut reader, &mut write_half, &active_device).await?;
+            super::browser_router::handle_browser_post(&headers, &mut reader, &mut write_half, &registry, &device_bridge, &host_bridge, "open_url").await?;
         }
         ("POST", "/api/desktop/open") => {
-            super::browser_router::handle_desktop_open_post(&headers, &mut reader, &mut write_half).await?;
+            super::browser_router::handle_browser_post(&headers, &mut reader, &mut write_half, &registry, &device_bridge, &host_bridge, "open_host_url").await?;
         }
         _ => {
             let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";

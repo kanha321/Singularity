@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::Mutex;
-use singularity_protocol::{CameraConfig, CameraLens, CameraStatus};
+use singularity_protocol::{CameraConfig, CameraLens, CameraStatus, DiscoveredCamera};
 use crate::error::{DaemonError, Result};
 use super::audio::{setup_virtual_microphone, teardown_virtual_microphone};
 use super::process::{check_stream_health, spawn_scrcpy_stream, terminate_scrcpy_child, StreamSession};
@@ -26,7 +26,7 @@ impl CameraSupervisor {
         match guard.as_mut().map(|s| s.child.try_wait()) {
             Some(Ok(None)) => true,
             Some(_) => {
-                let _ = Self::stop_internal(&mut guard, "").await;
+                let _ = Self::stop_internal(&mut guard).await;
                 let mut err = self.last_error.lock().await;
                 if err.is_none() { *err = Some("Webcam stream exited unexpectedly".into()); }
                 false
@@ -35,24 +35,22 @@ impl CameraSupervisor {
         }
     }
 
-    pub async fn start(&self, serial: &str, config: Option<CameraConfig>) -> Result<CameraStatus> {
+    pub async fn start_with_discovered(&self, serial: &str, config: Option<CameraConfig>, pre_discovered: &[DiscoveredCamera]) -> Result<CameraStatus> {
         *self.last_serial.lock().await = serial.to_string();
         let mut guard = self.session.lock().await;
-        if guard.is_some() { Self::stop_internal(&mut guard, serial).await?; }
+        if guard.is_some() { Self::stop_internal(&mut guard).await?; }
         let mut cfg = config.unwrap_or_default();
         if resolve_v4l2_device(&cfg.device_path).is_none() { let _ = super::polkit::auto_load_v4l2_module().await; }
         cfg.device_path = resolve_v4l2_device(&cfg.device_path).ok_or_else(|| DaemonError::Camera(format!("Virtual device '{}' not found", cfg.device_path)))?;
 
-        let discovered = super::probe::probe_device_cameras(serial).await;
+        let discovered = super::probe::probe_with_fallback(serial, pre_discovered).await;
         cfg.dynamic_camera_id = Some(super::probe::resolve_lens_id(&discovered, cfg.lens));
         *self.last_config.lock().await = cfg.clone();
 
-        super::process::kill_android_camera_server(serial).await;
         ensure_v4l2_sustained(&cfg.device_path);
         let mic_handles = if cfg.enable_mic { setup_virtual_microphone().ok() } else { None };
         let mut child = spawn_scrcpy_stream(serial, &cfg)?;
-
-        if let Err(e) = check_stream_health(&mut child, serial, 1200).await {
+        if let Err(e) = check_stream_health(&mut child, 1200).await {
             if let Some(m) = mic_handles { let _ = teardown_virtual_microphone(&m); }
             *self.last_error.lock().await = Some(e.to_string());
             return Err(e);
@@ -65,27 +63,23 @@ impl CameraSupervisor {
         Ok(self.status_internal(&cfg, true, mic_handles.is_some(), pid, None).await)
     }
 
-    pub async fn stop(&self) -> Result<()> {
-        let serial = self.last_serial.lock().await.clone();
-        Self::stop_internal(&mut *self.session.lock().await, &serial).await
-    }
-    async fn stop_internal(session: &mut Option<StreamSession>, serial: &str) -> Result<()> {
+    pub async fn stop(&self) -> Result<()> { Self::stop_internal(&mut *self.session.lock().await).await }
+    async fn stop_internal(session: &mut Option<StreamSession>) -> Result<()> {
         if let Some(mut s) = session.take() {
             terminate_scrcpy_child(&mut s.child).await;
             if let Some(mic) = s.mic { let _ = teardown_virtual_microphone(&mic); }
-            super::process::kill_android_camera_server(serial).await;
             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
             refresh_wireplumber().await;
         }
         Ok(())
     }
 
-    pub async fn switch_lens(&self, raw_serial: &str, lens: CameraLens) -> Result<CameraStatus> {
+    pub async fn switch_lens_with_discovered(&self, raw_serial: &str, lens: CameraLens, pre_discovered: &[DiscoveredCamera]) -> Result<CameraStatus> {
         let s_fallback = self.last_serial.lock().await.clone();
         let serial = if raw_serial.is_empty() || raw_serial == "unknown" { &s_fallback } else { raw_serial };
         let mut cfg = self.last_config.lock().await.clone();
         cfg.lens = lens;
-        let disc = super::probe::probe_device_cameras(serial).await;
+        let disc = super::probe::probe_with_fallback(serial, pre_discovered).await;
         cfg.dynamic_camera_id = Some(super::probe::resolve_lens_id(&disc, lens));
         *self.last_config.lock().await = cfg.clone();
         if !self.is_streaming().await { return Ok(self.status_internal(&cfg, false, false, None, None).await); }
@@ -95,7 +89,6 @@ impl CameraSupervisor {
         let mut guard = self.session.lock().await;
         let old_mic = if let Some(mut s) = guard.take() {
             terminate_scrcpy_child(&mut s.child).await;
-            super::process::kill_android_camera_server(serial).await;
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
             s.mic
         } else { None };
@@ -109,7 +102,7 @@ impl CameraSupervisor {
             }
         };
 
-        if let Err(e) = check_stream_health(&mut child, serial, 800).await {
+        if let Err(e) = check_stream_health(&mut child, 800).await {
             if let Some(ref m) = old_mic { let _ = teardown_virtual_microphone(m); }
             self.is_switching.store(false, Ordering::SeqCst);
             *self.last_error.lock().await = Some(e.to_string());

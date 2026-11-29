@@ -24,37 +24,56 @@ fn preferred_file_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("singularity").join("preferred_device"))
 }
 
+fn read_authorized_list(path: &std::path::Path) -> Vec<AuthorizedDevice> {
+    std::fs::read_to_string(path).ok().and_then(|c| serde_json::from_str(&c).ok()).unwrap_or_default()
+}
+
+fn write_authorized_list(path: &std::path::Path, list: &[AuthorizedDevice]) -> bool {
+    if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
+    std::fs::write(path, serde_json::to_string_pretty(list).unwrap_or_default()).is_ok()
+}
+
 pub fn get_authorized_devices() -> Vec<AuthorizedDevice> {
-    auth_file_path().and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|c| serde_json::from_str(&c).ok())
-        .unwrap_or_default()
+    auth_file_path().map(|p| read_authorized_list(&p)).unwrap_or_default()
 }
 
 pub fn get_authorized_device(ident: &str) -> Option<AuthorizedDevice> {
     get_authorized_devices().into_iter().find(|d| !d.revoked && (d.device_id == ident || d.model.as_deref() == Some(ident)))
 }
 
-pub fn save_authorized_device(dev: AuthorizedDevice) -> bool {
-    let mut list = get_authorized_devices();
-    list.retain(|d| d.device_id != dev.device_id);
+pub fn save_authorized_device_to(path: &std::path::Path, dev: AuthorizedDevice) -> bool {
+    let mut list = read_authorized_list(path);
+    list.retain(|d| d.device_id != dev.device_id && d.model.as_deref() != Some(dev.device_id.as_str()));
     list.push(dev);
-    if let Some(path) = auth_file_path() {
-        if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
-        return std::fs::write(path, serde_json::to_string_pretty(&list).unwrap_or_default()).is_ok();
+    write_authorized_list(path, &list)
+}
+
+pub fn save_authorized_device(dev: AuthorizedDevice) -> bool {
+    auth_file_path().is_some_and(|p| save_authorized_device_to(&p, dev))
+}
+
+pub fn update_counter_in(path: &std::path::Path, device_id: &str, counter: u64) -> bool {
+    let mut list = read_authorized_list(path);
+    if let Some(dev) = list.iter_mut().find(|d| !d.revoked && (d.device_id == device_id || d.model.as_deref() == Some(device_id))) {
+        dev.last_counter = counter;
+        return write_authorized_list(path, &list);
     }
     false
 }
 
 pub fn update_counter(device_id: &str, counter: u64) -> bool {
-    let mut list = get_authorized_devices();
-    if let Some(dev) = list.iter_mut().find(|d| d.device_id == device_id) {
-        dev.last_counter = counter;
-        if let Some(path) = auth_file_path() {
-            let _ = std::fs::write(path, serde_json::to_string_pretty(&list).unwrap_or_default());
-            return true;
-        }
-    }
-    false
+    auth_file_path().is_some_and(|p| update_counter_in(&p, device_id, counter))
+}
+
+pub fn remove_authorized_device_from(path: &std::path::Path, ident: &str) -> bool {
+    let mut list = read_authorized_list(path);
+    let before = list.len();
+    list.retain(|d| d.device_id != ident && d.model.as_deref() != Some(ident));
+    list.len() != before && write_authorized_list(path, &list)
+}
+
+pub fn remove_authorized_device(ident: &str) -> bool {
+    auth_file_path().is_some_and(|p| remove_authorized_device_from(&p, ident))
 }
 
 pub fn get_paired_device_name(serial: &str) -> Option<String> {
@@ -64,12 +83,12 @@ pub fn get_paired_device_name(serial: &str) -> Option<String> {
 pub fn is_device_paired(serial: &str, model: Option<&str>) -> bool {
     let authorized = get_authorized_devices();
     if !authorized.is_empty() {
-        return authorized.iter().any(|d| !d.revoked && (d.device_id == serial || model.map_or(false, |m| m.eq_ignore_ascii_case(&d.device_id) || d.model.as_deref() == Some(m))));
+        return authorized.iter().any(|d| !d.revoked && (d.device_id == serial || model.is_some_and(|m| m.eq_ignore_ascii_case(&d.device_id) || d.model.as_deref() == Some(m))));
     }
     let legacy = paired_file_path().and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|c| serde_json::from_str::<Vec<String>>(&c).ok()).unwrap_or_default();
     if legacy.is_empty() { return true; }
-    legacy.iter().any(|p| p == serial || model.map_or(false, |m| m.eq_ignore_ascii_case(p)))
+    legacy.iter().any(|p| p == serial || model.is_some_and(|m| m.eq_ignore_ascii_case(p)))
 }
 
 pub fn get_preferred_device() -> Option<String> {
@@ -116,6 +135,22 @@ pub fn remove_paired_device(ident: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn temp_auth_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("singularity_pairing_{name}_{}.json", std::process::id()))
+    }
+
+    fn sample_dev(id: &str, model: Option<&str>, pk: &str, counter: u64) -> AuthorizedDevice {
+        AuthorizedDevice {
+            device_id: id.into(),
+            device_name: "POCO F5".into(),
+            model: model.map(str::to_string),
+            public_key: pk.into(),
+            last_counter: counter,
+            created_at: 100,
+            revoked: false,
+        }
+    }
+
     #[test]
     fn empty_paired_allows_any_device() {
         let authorized = get_authorized_devices();
@@ -124,5 +159,34 @@ mod tests {
         if authorized.is_empty() && legacy.is_empty() {
             assert!(is_device_paired("dummy_serial", Some("dummy_model")));
         }
+    }
+
+    #[test]
+    fn save_authorized_device_to_overwrites_key_and_resets_counter() {
+        let path = temp_auth_path("overwrite");
+        let _ = std::fs::remove_file(&path);
+        assert!(save_authorized_device_to(&path, sample_dev("23049PCD8I", Some("23049PCD8I"), "OLD_KEY", 29)));
+        assert!(save_authorized_device_to(&path, sample_dev("23049PCD8I", Some("23049PCD8I"), "NEW_KEY", 0)));
+        let list = read_authorized_list(&path);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].public_key, "NEW_KEY");
+        assert_eq!(list[0].last_counter, 0);
+        assert!(update_counter_in(&path, "23049PCD8I", 7));
+        assert_eq!(read_authorized_list(&path)[0].last_counter, 7);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn remove_authorized_device_from_clears_matching_id_and_model() {
+        let path = temp_auth_path("remove");
+        let _ = std::fs::remove_file(&path);
+        assert!(save_authorized_device_to(&path, sample_dev("serial-1", Some("23049PCD8I"), "KEY_A", 3)));
+        assert!(save_authorized_device_to(&path, sample_dev("other-id", Some("Pixel"), "KEY_B", 1)));
+        assert!(remove_authorized_device_from(&path, "23049PCD8I"));
+        let remaining = read_authorized_list(&path);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].device_id, "other-id");
+        assert!(!remove_authorized_device_from(&path, "nonexistent"));
+        let _ = std::fs::remove_file(&path);
     }
 }

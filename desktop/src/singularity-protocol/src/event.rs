@@ -56,6 +56,13 @@ pub enum DeviceEvent {
 
     /// Network storage (Root SFTP / FUSE) unmounted
     StorageUnmounted,
+
+    /// Extensible feature-scoped event enabling pluggable features without core enum edits
+    FeatureEvent {
+        feature: String,
+        event: String,
+        payload: serde_json::Value,
+    },
 }
 
 #[cfg(test)]
@@ -78,6 +85,18 @@ mod tests {
         let original = DeviceEvent::IncomingCall {
             caller: "Alice".into(),
             number: "+123456789".into(),
+        };
+        let json = serde_json::to_string(&original).unwrap();
+        let parsed: DeviceEvent = serde_json::from_str(&json).unwrap();
+        assert_eq!(original, parsed);
+    }
+
+    #[test]
+    fn feature_event_roundtrip_deserialization() {
+        let original = DeviceEvent::FeatureEvent {
+            feature: "battery".into(),
+            event: "threshold_reached".into(),
+            payload: serde_json::json!({ "percent": 80 }),
         };
         let json = serde_json::to_string(&original).unwrap();
         let parsed: DeviceEvent = serde_json::from_str(&json).unwrap();

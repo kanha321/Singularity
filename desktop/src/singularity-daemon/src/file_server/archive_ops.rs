@@ -61,7 +61,7 @@ pub async fn list_archive(path: &Path) -> io::Result<Vec<ArchiveEntry>> {
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
-        return Err(io::Error::new(io::ErrorKind::Other, err.to_string()));
+        return Err(io::Error::other(err.to_string()));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -80,7 +80,7 @@ pub async fn extract_archive(archive_path: &Path, destination_dir: &Path) -> io:
 
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
-        return Err(io::Error::new(io::ErrorKind::Other, err.to_string()));
+        return Err(io::Error::other(err.to_string()));
     }
     Ok(())
 }
@@ -94,7 +94,7 @@ pub async fn compress_archive(sources: &[PathBuf], archive_path: &Path) -> io::R
     let output = cmd.output().await?;
     if !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
-        return Err(io::Error::new(io::ErrorKind::Other, err.to_string()));
+        return Err(io::Error::other(err.to_string()));
     }
     Ok(())
 }

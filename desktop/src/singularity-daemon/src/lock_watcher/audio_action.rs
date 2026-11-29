@@ -31,7 +31,6 @@ pub async fn handle_audio_action(
             match cmd.target_sink.as_deref() {
                 Some("phone") | None => {
                     audio_worker.stop().await;
-                    crate::audio::worker::cleanup_remote_audio_server(serial).await;
                     let def_sink = crate::audio::router::get_default_hardware_sink().await;
                     let _ = tokio::process::Command::new("pactl").args(["set-default-sink", &def_sink]).status().await;
                     let _ = crate::audio::migrate_sink_inputs("singularity_phone_sink", &def_sink).await;

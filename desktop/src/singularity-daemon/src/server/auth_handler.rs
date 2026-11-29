@@ -2,16 +2,20 @@ use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
 use tokio::sync::RwLock;
-use singularity_protocol::{AuthProgressEvent, IpcResponse};
+use singularity_core::{DeviceBridge, FeatureContext, FeatureRegistry, HostBridge};
+use singularity_protocol::{AppAuthRequest, AuthProgressEvent, IpcResponse};
 use crate::auth_cache::SharedAuthCache;
 use crate::error::{DaemonError, Result};
+use crate::transport::SharedDeviceBridge;
 
 pub async fn handle_biometric(
     stream: &mut UnixStream,
     reason: String,
     timeout_secs: u32,
     auth_cache: &SharedAuthCache,
-    active_device: &Arc<RwLock<String>>,
+    device_bridge: &SharedDeviceBridge,
+    _registry: &Arc<FeatureRegistry>,
+    _host_bridge: &Arc<HostBridge>,
 ) -> Result<IpcResponse> {
     tracing::info!(target: "ipc_server", %reason, timeout_secs, "Processing biometric request");
     let cache = auth_cache.read().await;
@@ -24,41 +28,23 @@ pub async fn handle_biometric(
     drop(cache);
 
     if is_snoozed {
-        tracing::info!(target: "ipc_server", "Authentication short-circuited: snooze active");
-        return Ok(IpcResponse::AuthResult {
-            success: false,
-            reason: Some("Global snooze active".into()),
-            failed_attempts: 0,
-        });
+        return Ok(IpcResponse::AuthResult { success: false, reason: Some("Global snooze active".into()), failed_attempts: 0 });
     }
-
     if is_denied {
-        tracing::info!(target: "ipc_server", %reason, "Authentication short-circuited: policy is deny");
-        return Ok(IpcResponse::AuthResult {
-            success: false,
-            reason: Some("Action policy is deny".into()),
-            failed_attempts: 0,
-        });
+        return Ok(IpcResponse::AuthResult { success: false, reason: Some("Action policy is deny".into()), failed_attempts: 0 });
     }
 
-    let dev = match crate::transport::resolve_or_wait_device(active_device, 6).await {
+    let device: Arc<DeviceBridge> = match wait_for_device_bridge(device_bridge, 6).await {
         Some(d) => d,
-        None => {
-            return Ok(IpcResponse::AuthResult {
-                success: false,
-                reason: Some("No Android device detected on network".into()),
-                failed_attempts: 0,
-            });
-        }
+        None => return Ok(IpcResponse::AuthResult { success: false, reason: Some("No Android device detected on network".into()), failed_attempts: 0 }),
+    };
+    let app = match device.app() {
+        Ok(a) => Arc::clone(a),
+        Err(e) => return Ok(IpcResponse::AuthResult { success: false, reason: Some(e.to_string()), failed_attempts: 0 }),
     };
 
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<AuthProgressEvent>();
-    if let Some(name) = crate::transport::pairing::get_paired_device_name(&dev) {
-        let _ = tx.send(AuthProgressEvent::Ready { device_name: Some(name) });
-    }
-    let auth_fut = crate::biometric::authenticate(&dev, &reason, eff_timeout, move |event| {
-        let _ = tx.send(event);
-    });
+    let auth_fut = app.authenticate(AppAuthRequest { reason, timeout_secs: eff_timeout }, tx);
     tokio::pin!(auth_fut);
 
     loop {
@@ -72,14 +58,14 @@ pub async fn handle_biometric(
             }
             res = &mut auth_fut => {
                 return match res {
-                    Ok((success, failed_attempts, reason_msg)) => Ok(IpcResponse::AuthResult {
-                        success,
-                        reason: reason_msg,
-                        failed_attempts,
+                    Ok(out) => Ok(IpcResponse::AuthResult {
+                        success: out.success,
+                        reason: out.reason,
+                        failed_attempts: out.failed_attempts,
                     }),
                     Err(e) => Ok(IpcResponse::AuthResult {
                         success: false,
-                        reason: Some(format!("Biometric error: {}", e)),
+                        reason: Some(format!("Biometric error: {e}")),
                         failed_attempts: 0,
                     }),
                 };
@@ -87,3 +73,28 @@ pub async fn handle_biometric(
         }
     }
 }
+
+async fn wait_for_device_bridge(slot: &SharedDeviceBridge, timeout_secs: u64) -> Option<Arc<DeviceBridge>> {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(timeout_secs);
+    loop {
+        if let Some(dev) = slot.read().await.clone() {
+            return Some(dev);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
+pub async fn handle_cancel_biometric(device_bridge: &SharedDeviceBridge) -> IpcResponse {
+    if let Some(dev) = device_bridge.read().await.clone() {
+        if let Ok(app) = dev.app() {
+            let _ = app.cancel_auth().await;
+        }
+    }
+    IpcResponse::Ok
+}
+
+#[allow(dead_code)]
+fn _keep_imports(_c: Option<&FeatureContext<'_>>, _a: Option<&RwLock<String>>) {}

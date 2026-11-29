@@ -57,7 +57,7 @@ pub async fn dispatch_batch(sources: &[String], destination: &str, is_move: bool
         let tmp = tempfile::tempdir()?;
         for src_str in sources {
             if let Some((src_arch, src_int)) = parse_virtual_path(src_str) {
-                extract_entries_to(&src_arch, &[src_int.clone()], tmp.path()).await?;
+                extract_entries_to(&src_arch, std::slice::from_ref(&src_int), tmp.path()).await?;
                 let name = Path::new(&src_int).file_name().unwrap_or_default();
                 let extracted_file = tmp.path().join(name);
                 add_paths_to_archive(&[extracted_file], &dst_arch, &dst_internal).await?;
@@ -66,7 +66,7 @@ pub async fn dispatch_batch(sources: &[String], destination: &str, is_move: bool
                 }
             } else {
                 let resolved = resolve_path(src_str);
-                add_paths_to_archive(&[resolved.clone()], &dst_arch, &dst_internal).await?;
+                add_paths_to_archive(std::slice::from_ref(&resolved), &dst_arch, &dst_internal).await?;
                 if is_move {
                     delete_paths(&[resolved]).await?;
                 }
@@ -81,7 +81,7 @@ pub async fn dispatch_batch(sources: &[String], destination: &str, is_move: bool
 
         for src_str in sources {
             if let Some((src_arch, src_int)) = parse_virtual_path(src_str) {
-                extract_entries_to(&src_arch, &[src_int.clone()], &dest_resolved).await?;
+                extract_entries_to(&src_arch, std::slice::from_ref(&src_int), &dest_resolved).await?;
                 if is_move {
                     delete_archive_entries(&src_arch, &[src_int]).await?;
                 }

@@ -70,8 +70,15 @@ class AppBridgeService : Service() {
             val km = getSystemService(KeyguardManager::class.java)
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> AppBridgeState.isPhoneLocked.value = true
-                Intent.ACTION_USER_PRESENT -> AppBridgeState.isPhoneLocked.value = false
-                Intent.ACTION_SCREEN_ON -> AppBridgeState.isPhoneLocked.value = km?.isKeyguardLocked == true
+                Intent.ACTION_USER_PRESENT -> {
+                    AppBridgeState.isPhoneLocked.value = false
+                    AppBridgeState.markPhoneUnlocked()
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    val locked = km?.isKeyguardLocked == true
+                    AppBridgeState.isPhoneLocked.value = locked
+                    if (!locked) AppBridgeState.markPhoneUnlocked()
+                }
             }
         }
     }

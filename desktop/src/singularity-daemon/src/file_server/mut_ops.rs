@@ -109,7 +109,7 @@ mod tests {
         assert!(f2.exists());
 
         let dest = tmp.path().join("dest");
-        copy_paths(&[f2.clone()], &dest).await.unwrap();
+        copy_paths(std::slice::from_ref(&f2), &dest).await.unwrap();
         assert!(dest.join("file2.txt").exists());
 
         let dest2 = tmp.path().join("dest2");

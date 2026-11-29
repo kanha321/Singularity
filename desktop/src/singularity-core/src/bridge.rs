@@ -3,10 +3,10 @@ pub mod device;
 pub mod root;
 pub mod shell;
 
-pub use self::app::AppBridge;
+pub use self::app::{AppBridge, AppTransport};
 pub use self::device::DeviceBridge;
 pub use self::root::{RootBridge, RootCommandRunner};
-pub use self::shell::{ShellBridge, ShellCommandRunner};
+pub use self::shell::{ShellBridge, ShellClipboardSink, ShellCommandRunner};
 
 use async_trait::async_trait;
 use crate::error::Result;
