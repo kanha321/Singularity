@@ -4,27 +4,21 @@ use std::thread;
 use std::time::Duration;
 use wl_clipboard_rs::paste::Seat;
 use wl_clipboard_rs::watch::{ClipboardEvent, ClipboardType, Watcher};
-
-/// Backward-compatible alias for single MIME selection.
-#[allow(dead_code)]
-pub fn select_preferred_mime_type(mime_types: &[String]) -> Option<&str> {
-    super::reader::candidate_mime_types(mime_types).first().copied()
-}
+use crate::display::backend::{ClipboardCallback, ClipboardWatcherHandle};
 
 /// Handle allowing caller to cleanly terminate the background Wayland watcher thread.
 pub struct WaylandWatcherHandle {
     running: Arc<AtomicBool>,
 }
 
-impl WaylandWatcherHandle {
-    #[allow(dead_code)]
-    pub fn stop(&self) {
+impl ClipboardWatcherHandle for WaylandWatcherHandle {
+    fn stop(&self) {
         self.running.store(false, Ordering::SeqCst);
     }
 }
 
 /// Spawns a dedicated thread watching for native Wayland selection changes.
-pub fn start_wayland_watcher(on_clip: impl Fn(&str) + Send + Sync + 'static) -> crate::error::Result<WaylandWatcherHandle> {
+pub fn start_wayland_watcher(on_clip: ClipboardCallback) -> crate::error::Result<WaylandWatcherHandle> {
     let running = Arc::new(AtomicBool::new(true));
     let running_thread = Arc::clone(&running);
 
@@ -33,7 +27,7 @@ pub fn start_wayland_watcher(on_clip: impl Fn(&str) + Send + Sync + 'static) -> 
         .spawn(move || {
             tracing::info!(target: "wayland_watcher", "Wayland clipboard watcher thread started");
             while running_thread.load(Ordering::SeqCst) {
-                super::ensure_wayland_env();
+                super::env::ensure_wayland_env();
                 let mut watcher = match Watcher::new(ClipboardType::Regular, Seat::Unspecified) {
                     Ok(w) => {
                         tracing::info!(target: "wayland_watcher", "Connected to Wayland clipboard watcher");
@@ -82,30 +76,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn select_preferred_mime_type_prefers_utf8_charset() {
-        let types = vec![
-            "text/html".to_string(),
-            "text/plain;charset=utf-8".to_string(),
-            "text/plain".to_string(),
-        ];
-        assert_eq!(select_preferred_mime_type(&types), Some("text/plain;charset=utf-8"));
-    }
-
-    #[test]
-    fn select_preferred_mime_type_falls_back_to_text_plain() {
-        let types = vec!["image/png".to_string(), "text/plain".to_string()];
-        assert_eq!(select_preferred_mime_type(&types), Some("text/plain"));
-    }
-
-    #[test]
-    fn select_preferred_mime_type_falls_back_to_utf8_string() {
-        let types = vec!["application/octet-stream".to_string(), "UTF8_STRING".to_string()];
-        assert_eq!(select_preferred_mime_type(&types), Some("UTF8_STRING"));
-    }
-
-    #[test]
-    fn select_preferred_mime_type_returns_none_for_non_text() {
-        let types = vec!["image/png".to_string(), "application/json".to_string()];
-        assert_eq!(select_preferred_mime_type(&types), None);
+    fn watcher_handle_stop_sets_running_false() {
+        let handle = WaylandWatcherHandle { running: Arc::new(AtomicBool::new(true)) };
+        assert!(handle.running.load(Ordering::SeqCst));
+        handle.stop();
+        assert!(!handle.running.load(Ordering::SeqCst));
     }
 }

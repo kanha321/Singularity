@@ -1,49 +1,64 @@
 use async_trait::async_trait;
 use tokio::process::Command;
+use crate::display::DisplayServerKind;
 use crate::error::Result;
-use super::super::adapter::LockerAdapter;
+use super::super::adapter::ShellAdapter;
+use super::helpers::binary_exists;
 
+const DISPLAYS: &[DisplayServerKind] = &[DisplayServerKind::Wayland];
+
+/// Shell adapter for Caelestia QuickShell (`caelestia shell`).
 pub struct CaelestiaAdapter;
 
 #[async_trait]
-impl LockerAdapter for CaelestiaAdapter {
+impl ShellAdapter for CaelestiaAdapter {
     fn name(&self) -> &'static str {
         "caelestia"
     }
 
+    fn supported_displays(&self) -> &'static [DisplayServerKind] {
+        DISPLAYS
+    }
+
+    fn priority(&self) -> u8 {
+        100
+    }
+
     async fn is_available(&self) -> bool {
-        let which = Command::new("which").arg("caelestia").output().await;
-        if !which.map(|o| o.status.success()).unwrap_or(false) {
+        if !binary_exists("caelestia").await {
             return false;
         }
-        let pgrep = Command::new("pgrep").args(["-f", "caelestia shell|qs.*caelestia"]).output().await;
-        pgrep.map(|o| o.status.success()).unwrap_or(false)
+        crate::process::any_cmdline_matches(|cmd| {
+            cmd.contains("caelestia shell") || (cmd.contains("qs") && cmd.contains("caelestia"))
+        })
     }
 
     async fn is_locked(&self) -> bool {
-        let out = Command::new("caelestia")
+        Command::new("caelestia")
             .args(["shell", "lock", "isLocked"])
             .output()
-            .await;
-        match out {
-            Ok(o) => String::from_utf8_lossy(&o.stdout).trim() == "true",
-            Err(_) => false,
-        }
+            .await
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "true")
+            .unwrap_or(false)
     }
 
     async fn lock(&self) -> Result<()> {
-        let _ = Command::new("caelestia")
-            .args(["shell", "lock", "lock"])
-            .status()
-            .await;
+        let _ = Command::new("caelestia").args(["shell", "lock", "lock"]).status().await;
         Ok(())
     }
 
     async fn unlock(&self) -> Result<()> {
-        let _ = Command::new("caelestia")
-            .args(["shell", "lock", "unlock"])
-            .status()
-            .await;
+        let _ = Command::new("caelestia").args(["shell", "lock", "unlock"]).status().await;
+        Ok(())
+    }
+
+    async fn inhibit_idle(&self) -> Result<()> {
+        let _ = Command::new("caelestia").args(["shell", "idleInhibitor", "enable"]).status().await;
+        Ok(())
+    }
+
+    async fn uninhibit_idle(&self) -> Result<()> {
+        let _ = Command::new("caelestia").args(["shell", "idleInhibitor", "disable"]).status().await;
         Ok(())
     }
 }
@@ -53,9 +68,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_caelestia_adapter_name() {
+    fn caelestia_adapter_declares_wayland_high_priority() {
         let adapter = CaelestiaAdapter;
         assert_eq!(adapter.name(), "caelestia");
+        assert_eq!(adapter.supported_displays(), &[DisplayServerKind::Wayland]);
+        assert_eq!(adapter.priority(), 100);
     }
 }
-

@@ -9,7 +9,7 @@ impl WaylandClipboardWriter {
         if text.is_empty() {
             return Ok(());
         }
-        super::ensure_wayland_env();
+        super::env::ensure_wayland_env();
 
         let mut opts = Options::new();
         opts.clipboard(ClipboardType::Both);
@@ -17,8 +17,6 @@ impl WaylandClipboardWriter {
 
         let source = Source::Bytes(text.as_bytes().to_vec().into());
 
-        // Attempt writing to both Regular and Primary. If Primary fails (compositor lack),
-        // gracefully fall back to writing Regular only.
         match opts.clone().copy(source.clone(), MimeType::Autodetect) {
             Ok(()) => {
                 tracing::debug!(target: "wayland_writer", len = text.len(), "Copied to both Regular and Primary clipboards");
@@ -47,7 +45,7 @@ mod tests {
     #[test]
     fn build_source_preserves_utf8_payload() {
         let payload = "🚀 Singularity Wayland Copy Test \n Multi-line 123";
-        let source_bytes = payload.as_bytes().to_vec();
-        assert_eq!(source_bytes.len(), payload.len());
+        let bytes = payload.as_bytes().to_vec();
+        assert_eq!(String::from_utf8(bytes).unwrap(), payload);
     }
 }

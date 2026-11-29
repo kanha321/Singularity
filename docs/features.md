@@ -26,10 +26,10 @@ For a detailed breakdown of the exact scope, boundaries, and portability level o
 ### 2.1 Remote System Power Management
 - **What it does:** Enables controlling laptop power states remotely from your phone bed, desk, or across the room.
 - **Supported Actions:**
-  - **Lock Screen**: Triggers the desktop screen locker via `loginctl lock-session`.
-  - **Sleep / Suspend**: Puts the laptop to sleep via `systemctl suspend`.
-  - **Reboot**: Gracefully reboots the laptop via `systemctl reboot`.
-  - **Power Off**: Safely shuts down the laptop via `systemctl poweroff`.
+  - **Lock Screen**: Triggers desktop locking via active `ShellAdapter` / `org.freedesktop.login1`.
+  - **Sleep / Suspend**: Puts the laptop to sleep via `org.freedesktop.login1.Manager.Suspend` over `zbus`.
+  - **Reboot**: Gracefully reboots the laptop via `org.freedesktop.login1.Manager.Reboot` over `zbus`.
+  - **Power Off**: Safely shuts down the laptop via `org.freedesktop.login1.Manager.PowerOff` over `zbus`.
 
 ### 2.2 Biometric Protection for Destructive Actions
 - **What it does:** Safeguards against accidental taps by requiring biometric verification and displaying a custom confirmation dialog before executing Reboot or Power Off.
@@ -45,16 +45,18 @@ For a detailed breakdown of the exact scope, boundaries, and portability level o
   - When logged out, the Power Controls screen automatically filters out session-dependent actions (`Logout`, `Suspend`, `Hibernate`), strictly displaying **Reboot** and **Shutdown**.
   - When logged in, the full hardware lifecycle suite (**Reboot**, **Shutdown**, **Suspend**, **Hibernate**, and **Logout**) is accessible.
 
-### 2.4 Hybrid Modular Locker Adapter & Hyprland Socket2 Streaming
-- **What it does:** Provides universal, shell-agnostic desktop locking, unlocking, and real-time state detection across any Wayland or Hyprland environment.
+### 2.4 Unified Display Abstraction (Wayland + X11) & Extensible Shell Adapters
+- **What it does:** Decouples desktop clipboard sync, display wake, idle inhibition, and screen locking from specific display servers using two Dependency Inversion traits (`DisplayBackend` and `ShellAdapter`), supporting both **Wayland** and **X11** transparently.
 - **Key Capabilities:**
-  - **Multi-Shell Locker Adapters:** Pluggable adapter interface (`LockerAdapter`) supporting:
-    - **Caelestia Adapter:** Direct IPC integration via `caelestia shell lock {isLocked, lock, unlock}`.
-    - **DMS Adapter:** Native IPC integration via `dms ipc call lock {isLocked, lock, unlock}`.
-    - **Hyprlock Adapter (Universal Wayland):** Hyprland layer-surface namespace inspection (`hyprctl layers`), `loginctl lock-session`, and PAM Pre-Auth virtual return key wake.
-    - **Logind Adapter:** Standard fallback querying `org.freedesktop.ScreenSaver` and `loginctl show-session -p LockedHint`.
-  - **Dynamic Environment Detection:** Automatically detects running desktop shells (`Caelestia` $\rightarrow$ `DMS` $\rightarrow$ `Hyprland/Hyprlock` $\rightarrow$ `Logind`), seamlessly adapting when switching compositor profiles.
-  - **Real-Time Hyprland Socket2 Streaming:** Eliminates polling lag by subscribing directly to `/run/user/<UID>/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock`, instantaneously streaming layer lock/unlock transitions to the Android companion app.
+  - **Display Server Backends (`DisplayBackend`):** Selected automatically at daemon startup from `XDG_SESSION_TYPE`, `WAYLAND_DISPLAY`, and `DISPLAY` (with `--display` override and Xwayland false-positive protection):
+    - **Wayland Backend (`WaylandBackend`):** Event-driven clipboard via `wl-clipboard-rs`, `wtype` display wake, and real-time Hyprland `.socket2.sock` lock-event streaming.
+    - **X11 Backend (`X11Backend`):** Pure-Rust `x11rb` XFixes event-driven `CLIPBOARD` watcher (ignoring self-owned selection events to avoid echoes), persistent in-process `CLIPBOARD` + `PRIMARY` selection owner, `DPMS` monitor wake, and `ScreenSaverSuspend` idle inhibition.
+  - **Extensible Desktop Shell Registry (`ShellAdapter`):** Priority-ordered, display-filtered adapter interface (`builtin_shell_adapters`) supporting:
+    - **Caelestia Adapter:** Direct IPC integration via `caelestia shell lock {isLocked, lock, unlock}` and `caelestia shell idleInhibitor {enable, disable}`.
+    - **DMS Adapter:** Native IPC integration via `dms ipc call lock {isLocked, status, lock, unlock}` and `dms ipc call inhibit {enable, disable}` + `org.freedesktop.ScreenSaver` signal listener.
+    - **Hyprlock Adapter:** Hyprland layer-surface inspection (`hyprctl layers`), `login1` D-Bus, and `DisplayBackend` wake/inhibit.
+    - **X11 Locker Adapter:** Supports `i3lock`, `slock`, `xsecurelock`, `xdg-screensaver`, D-Bus `org.freedesktop.ScreenSaver`, `DPMS` wake, and X11 `ScreenSaverSuspend`.
+    - **Universal Logind Fallback:** Display-agnostic fallback using `org.freedesktop.login1` (`zbus`), `org.freedesktop.ScreenSaver` (`Inhibit`/`GetActive`/`ActiveChanged`), `/proc` process probing, and the active `DisplayBackend`.
 
 ---
 
@@ -235,8 +237,8 @@ For a detailed breakdown of the exact scope, boundaries, and portability level o
   - When a notification arrives redacted, `NotificationFeature` resolves the unredacted payload through `ShellBridge::read_unredacted_notification` (`dumpsys notification --noredact`) before posting to the desktop.
 
 ### 8.2 Pluggable 2FA / OTP Auto-Copy (`OtpAutoCopyFeature`)
-- **What it does:** Extracts verification codes from incoming sensitive/2FA notifications, copies the OTP directly to the desktop Wayland clipboard when unlocked, and raises a confirmation alert without leaving OTP extraction coupled to clipboard internals.
+- **What it does:** Extracts verification codes from incoming sensitive/2FA notifications, copies the OTP directly to the active desktop clipboard (Wayland or X11) via `DisplayBackend` when unlocked, and raises a confirmation alert without leaving OTP extraction coupled to clipboard internals.
 - **How it works:**
   - `OtpAutoCopyFeature` (`features/otp.rs`) runs a 4-stage scored extractor (`otp/extractor.rs`: `Copy` action-button matching, intent keyword gate, currency/date/account/unit disqualifiers, proximity scoring, and 60s TTL deduplication).
-  - Emits `DeviceEvent::OtpReceived` across the feature bus so `ClipboardFeature` updates Wayland clipboard asynchronously while suppressing clipboard writes whenever the laptop is locked.
+  - Emits `DeviceEvent::OtpReceived` across the feature bus so `ClipboardFeature` updates the desktop clipboard asynchronously while suppressing clipboard writes whenever the laptop is locked.
   - Supports runtime inspection and toggling via `singularity feature otp status` / `set_enabled`.

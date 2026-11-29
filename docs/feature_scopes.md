@@ -37,18 +37,18 @@ The Singularity architecture is designed as a layered onion model: core services
 | **Biometric `sudo` Authorization** | 🐧 **Universal Linux** | Linux PAM (`pam_singularity.so`) + UNIX socket | Android App (`AppBridgeService`) | ❌ No |
 | **Biometric GUI Greeter / Lock Unlock** | 🐧 **Universal Linux** | Linux PAM + Kernel `evdev` (`/dev/input/*`) | Android App (`AppBridgeService`) | ❌ No |
 | **Hardware Keyboard Cancellation** | 🐧 **Universal Linux** | Linux Kernel `evdev` + POSIX `/dev/tty` | None (Local hardware keyboard) | ❌ No |
-| **Caelestia Lock & Unlock** | 🐚 **Caelestia Only** | `caelestia shell lock {isLocked,lock,unlock}` | Android Homescreen Lock FAB | ❌ No |
+| **Caelestia Lock & Idle Inhibit** | 🐚 **Caelestia Only** | `caelestia shell {lock,idleInhibitor}` | Android Homescreen Lock FAB & Keep-Awake | ❌ No |
 | **DMS Lock & Unlock** | 🐚 **DMS Only** | `dms ipc call lock {isLocked,lock,unlock}` | Android Homescreen Lock FAB | ❌ No |
 | **Hyprlock Surface Lock Probe** | 🪟 **Hyprland Only** | `hyprctl layers` surface probe | Android Homescreen Lock FAB | ❌ No |
 | **Hyprland Zero-Latency Event Stream** | 🪟 **Hyprland Only** | Socket2 (`/run/user/<UID>/hypr/*/.socket2.sock`) | None (Local event streamer) | ❌ No |
-| **Pre-Auth Display Wake** | 🌐 **All Wayland** | Virtual keyboard protocol via `wtype -k Return` | None (Triggered before auth) | ❌ No |
-| **Bidirectional Clipboard Sync** | 🌐 **All Wayland** | `wlr-data-control` protocol (`wl-clipboard-rs`) | Android `scrcpy-server` highway | ❌ No |
-| **Power Management (`reboot`, etc.)** | ⚙️ **All systemd Distros**| `systemctl {reboot,poweroff,suspend,hibernate}`| Android Power Grid & FAB | ❌ No |
-| **Session Tracking (`isLoggedIn`)** | ⚙️ **All systemd Distros**| `loginctl list-sessions` parsing | Android UI session state | ❌ No |
-| **Generic Lock/Unlock Fallback** | ⚙️ **All systemd Distros**| `loginctl lock-session` / D-Bus `ScreenSaver` | Android Homescreen Lock FAB | ❌ No |
+| **Pre-Auth Display Wake** | 🖥️ **Wayland / X11** | `WaylandBackend` (`wtype`) / `X11Backend` (`x11rb` DPMS) | None (Triggered before auth) | ❌ No |
+| **Bidirectional Clipboard Sync** | 🖥️ **Wayland / X11** | `DisplayBackend` (`wl-clipboard-rs` / `x11rb` XFixes) | Android `scrcpy-server` highway | ❌ No |
+| **Power Management (`reboot`, etc.)** | ⚙️ **All logind Distros**| `zbus` D-Bus `org.freedesktop.login1.Manager` `{Reboot,PowerOff,Suspend,Hibernate}`| Android Power Grid & FAB | ❌ No |
+| **Session Tracking (`isLoggedIn`)** | ⚙️ **All logind Distros**| `zbus` `org.freedesktop.login1.Manager.ListSessions` | Android UI session state | ❌ No |
+| **Generic Lock/Unlock Fallback** | ⚙️ **All logind Distros**| `login1` `LockSession` / D-Bus `org.freedesktop.ScreenSaver` | Android Homescreen Lock FAB | ❌ No |
 | **Persistent Daemon Background Run** | ⚙️ **All systemd Distros**| `systemd --user` unit (`default.target`) | None (Host service manager) | ❌ No |
 | **Wi-Fi Auto-Reconnection** | 📶 **NetworkManager** | NM Dispatcher (`/etc/NetworkManager/dispatcher.d`) | Wireless ADB enabled (`:5555`) | ❌ No |
-| **Automated System Setup (`setup.sh`)**| 📦 **Arch Linux Only** | Arch `pacman` dependencies & Arch PAM layouts | None | ❌ No |
+| **Universal System Setup (`install.sh`)**| 📦 **Arch / Debian / Fedora** | Modular scripts in `scripts/{arch,debian,fedora,common}` | Android APK deploy optional | ❌ No |
 | **Transparent Storage Mount (`/mnt/*`)** | 🐧 **Universal Linux** | Userspace FUSE (`sshfs` over ADB TCP tunnel) | Root OpenSSH / SFTP daemon | ⚡ **Yes** |
 | **HTTP File Server & Streaming** | 💻 **OS-Agnostic** | Pure Rust Tokio HTTP engine (Port 8920) | Android File Browser Tab | ❌ No |
 | **Archive Virtual Inspection / Unpack**| 💻 **OS-Agnostic** | Posix process pipe (`7z l -slt`, `7z e`, `7z x`)| Android Archive Viewer | ❌ No |
@@ -60,15 +60,18 @@ The Singularity architecture is designed as a layered onion model: core services
 ## 3. Detailed Scope Breakdown by Level
 
 ### Level 1: Shell / Config-Specific Scope
-These features hook directly into specific desktop shell IPC mechanisms. They are decoupled via the `LockerAdapter` trait (`desktop/src/singularity-daemon/src/lock_watcher/adapter.rs`).
+These features hook directly into specific desktop shell IPC mechanisms. They are decoupled via the `ShellAdapter` trait (`desktop/src/singularity-daemon/src/lock_watcher/adapter.rs`) and `builtin_shell_adapters` registry.
 
 * **Caelestia Shell Adapter (`caelestia.rs`):**
   * **Target:** Systems running the Caelestia QuickShell desktop (`qs -c caelestia`).
-  * **IPC Mechanism:** Invokes `caelestia shell lock isLocked`, `caelestia shell lock lock`, and `caelestia shell lock unlock`.
-  * **Behavior:** Directly triggers or clears the Caelestia QML lockscreen overlay.
+  * **IPC Mechanism:** Invokes `caelestia shell lock isLocked|lock|unlock` and `caelestia shell idleInhibitor enable|disable`.
+  * **Behavior:** Directly triggers or clears the Caelestia QML lockscreen overlay and manages keep-awake inhibition.
 * **DankMaterialShell Adapter (`dms.rs`):**
   * **Target:** Systems running DankMaterialShell (DMS).
-  * **IPC Mechanism:** Invokes `dms ipc call lock isLocked`, `dms ipc call lock lock`, and `dms ipc call lock unlock`.
+  * **IPC Mechanism:** Invokes `dms ipc call lock isLocked|status|lock|unlock` and `dms ipc call inhibit enable|disable`.
+* **X11 Locker Adapter (`x11_locker.rs`):**
+  * **Target:** X11 desktops and window managers (`i3lock`, `slock`, `xsecurelock`, `xdg-screensaver`, DE `ScreenSaver` services).
+  * **Mechanism:** Combines process/D-Bus lock state probing with `X11Backend` DPMS wake and `ScreenSaverSuspend`.
 
 ---
 
@@ -88,16 +91,15 @@ These capabilities leverage internal Hyprland IPC sockets and commands.
 
 ---
 
-### Level 3: Display-Server-Specific Scope (All Wayland Compositors)
-These features function on **any Wayland compositor** supporting standard Wayland protocol extensions (Hyprland, Sway, River, Wayfire, Niri, Cosmic, labwc).
+### Level 3: Display-Server-Specific Scope (Wayland & X11 via `DisplayBackend`)
+These capabilities are inverted behind `DisplayBackend` (`desktop/src/singularity-daemon/src/display/backend.rs`) with automatic runtime selection between `WaylandBackend` and `X11Backend`:
 
-* **Bidirectional Clipboard Synchronization (`wayland/`):**
-  * **Target:** All Wayland compositors implementing `wlr-data-control-unstable-v1`.
-  * **Mechanism:** Uses `wl-clipboard-rs` to read from and write to both `ClipboardType::Regular` and `ClipboardType::Primary`.
-  * **Limitation:** Does not support legacy X11 sessions (requires an `xclip`/`xsel` backend) and is restricted under standard GNOME Wayland due to sandboxed background clipboard access.
-* **Pre-Auth Display Wake (`wtype`):**
-  * **Target:** Wayland compositors supporting the virtual keyboard protocol.
-  * **Mechanism:** Dispatches `wtype -k Return` to turn on displays and invoke PAM authentication prompts before the user interacts with their device.
+* **Bidirectional Clipboard Synchronization (`display/wayland/` & `display/x11/`):**
+  * **Wayland (`WaylandBackend`):** Uses `wl-clipboard-rs` (`wlr-data-control`) to read/write `Regular` and `Primary` selections.
+  * **X11 (`X11Backend`):** Uses pure-Rust `x11rb` (`XFixes` selection-owner event watching with self-owner filtering + persistent in-process `CLIPBOARD` & `PRIMARY` selection owner).
+* **Display Wake & Protocol Idle Inhibition:**
+  * **Wayland:** Dispatches `wtype -k Return` for pre-auth/unlock screen wake.
+  * **X11:** Uses `x11rb` `DPMSForceLevel(On)` + `ForceScreenSaver(RESET)` for display wake and `ScreenSaverSuspend` for bare-WM idle inhibition.
 
 ---
 
@@ -105,11 +107,11 @@ These features function on **any Wayland compositor** supporting standard Waylan
 These features operate across virtually all modern mainstream Linux distributions (Arch, Fedora, Debian, Ubuntu, openSUSE, Pop!_OS, Linux Mint, Manjaro).
 
 * **System Power Controls (`session.rs`):**
-  * **Mechanism:** Issues D-Bus commands via `systemctl {reboot, poweroff, suspend, hibernate}`.
+  * **Mechanism:** Issues typed D-Bus calls (`Reboot`, `PowerOff`, `Suspend`, `Hibernate`) via `zbus` against `org.freedesktop.login1.Manager` (supporting both `systemd-logind` and `elogind`).
 * **Session Login Tracking:**
-  * **Mechanism:** Evaluates `loginctl list-sessions --no-legend` to determine seat occupancy and login state (`is_logged_in`).
-* **Universal Lockind Adapter (`logind.rs`):**
-  * **Mechanism:** Uses `loginctl lock-session` / `unlock-session` and reads `LockedHint` via systemd or `org.freedesktop.ScreenSaver` over D-Bus.
+  * **Mechanism:** Queries `org.freedesktop.login1.Manager.ListSessions` + `Session.Class == "user"` over `zbus` for seat occupancy (`is_logged_in`).
+* **Universal Logind Adapter (`logind.rs`):**
+  * **Mechanism:** Uses `org.freedesktop.login1` (`LockSession`, `UnlockSession`, `LockedHint`) and `org.freedesktop.ScreenSaver` over `zbus`, plus zero-fork `/proc` locker probing and `DisplayBackend` wake/inhibit.
 * **Service Supervisor Lifecycle:**
   * **Mechanism:** Packaged as a standard `systemd --user` service (`default.target`) that starts automatically upon user login and manages convergence across lock boundaries.
 
@@ -123,11 +125,11 @@ These features operate across virtually all modern mainstream Linux distribution
 
 ---
 
-### Level 6: Distro / Package-Specific Scope (Arch Linux Only)
-* **Automated Installation Script (`scripts/setup.sh`):**
-  * **Scope:** Tailored for Arch Linux and Arch-based derivatives (EndeavourOS, Manjaro).
-  * **Details:** Hardcodes `pacman -S` invocations for host packages (`android-tools`, `sshfs`, `fd`, `jdk21-openjdk`) and links `/etc/pam.d/sudo`.
-  * **Portability Note:** The compiled binaries (`singularity-daemon`, `singularity-cli`, `pam_singularity.so`) contain no distribution-specific code and run on any Linux ELF x86_64 system.
+### Level 6: Distro / Package-Specific Scope (Arch, Debian/Ubuntu, Fedora)
+* **Modular Universal Setup (`scripts/install.sh`):**
+  * **Scope:** Auto-detects Arch, Debian/Ubuntu, or Fedora via `/etc/os-release`, runs environment preflight warnings, and dispatches single-task scripts across `scripts/{common,arch,debian,fedora}/`.
+  * **Distro-Specific Handling:** Handles `pacman` / `apt` (with `rustup` ≥ 1.80 fallback & multiarch PAM) / `dnf` (with RPM Fusion, `/usr/lib64/security`, `firewalld`, and SELinux).
+  * **Portability Note:** Compiled Rust binaries (`singularity-daemon`, `singularity-cli`, `pam_singularity.so`) contain no distro-specific package assumptions.
 
 ---
 

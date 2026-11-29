@@ -4,6 +4,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::Notify;
 
+/// Locates Hyprland's real-time `.socket2.sock` in `$XDG_RUNTIME_DIR/hypr`.
 pub fn find_hyprland_socket2() -> Option<PathBuf> {
     let runtime_dir = std::env::var("XDG_RUNTIME_DIR")
         .unwrap_or_else(|_| format!("/run/user/{}", unsafe { libc::getuid() }));
@@ -20,7 +21,7 @@ pub fn find_hyprland_socket2() -> Option<PathBuf> {
     None
 }
 
-/// Spawns a background listener on Hyprland's socket2 to trigger instant state refreshes.
+/// Spawns a background listener on Hyprland's socket2 to trigger instant lock-state refreshes.
 pub fn start_socket2_listener(notify: Arc<Notify>) -> Option<tokio::task::JoinHandle<()>> {
     let sock_path = find_hyprland_socket2()?;
     tracing::info!(target: "hypr_socket2", path = %sock_path.display(), "Connected to Hyprland event socket");
@@ -56,12 +57,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_find_hyprland_socket2_path_logic() {
+    fn find_hyprland_socket2_matches_wayland_session() {
         let sock = find_hyprland_socket2();
-        // If running in Hyprland session, returns valid socket
-        if std::env::var("WAYLAND_DISPLAY").is_ok() {
+        if std::env::var("WAYLAND_DISPLAY").is_ok() && std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.contains("Hyprland")) {
             assert!(sock.is_some());
         }
     }
 }
-

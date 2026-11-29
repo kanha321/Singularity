@@ -25,13 +25,15 @@ These external tools unlock specific convergence modules. The daemon detects the
 | :--- | :--- | :--- | :--- |
 | **`7z`** | `7-zip` (or `p7zip`) | **Virtual Archive Browser** | Header inspection (`7z l -slt`), zero-download browsing, single-file streaming (`7z e -so`), and remote laptop extraction (`7z x`). |
 | **`scrcpy`** | `scrcpy` | **Display & Media** | 120Hz sub-30ms screen mirroring, cellular voice downlink audio capture, and headless shell clipboard supervisor. |
-| **`wl-clipboard`** | `wl-clipboard` | **Universal Clipboard** | Wayland clipboard read/write events (`wl-paste`, `wl-copy`) and desktop echo suppression. |
+| **`wl-clipboard-rs` / `x11rb`** | Built-in Rust crates (`0.9` / `0.13`) | **Universal Clipboard & Wake** | Pure-Rust Wayland (`wlr-data-control`) and X11 (`XFixes`, `DPMS`, `ScreenSaver`) backends — zero `wl-clipboard`, `xclip`, or `xset` runtime binaries required. |
+| **`zbus` / `/proc`** | Built-in Rust (`zbus 5` + Linux `/proc`) | **Session, MPRIS & Notifications** | Native D-Bus (`org.freedesktop.{login1,ScreenSaver,Notifications}`, MPRIS2) and `/proc` inspection — eliminates `busctl`, `loginctl`, `systemctl`, `notify-send`, `pgrep`, `pkill`, `which`, and `fuser`. |
+| **`i3lock` / `slock` / `xdg-screensaver`** | `i3lock`, `slock`, `xdg-utils` (optional, X11) | **Desktop Lock (X11)** | Optional X11 lockers detected automatically alongside `org.freedesktop.ScreenSaver` when running under X11 (`X11LockerAdapter`). |
 | **`pipewire`** | `pipewire`, `wireplumber` | **Virtual Mic & Audio** | Virtual audio source sink routing phone microphone into Linux desktop calls (Zoom, Discord, OBS). |
 | **`v4l2loopback`** | `v4l2loopback-dkms` | **Continuity Camera** | Virtual Linux webcam device (`/dev/videoX`) receiving high-resolution 60fps video feed from phone camera. |
 | **`madbfs` / `fuse3`** | `madbfs-bin`, `fuse3` | **Network Storage** | Native ADB FUSE transparent mounting of phone storage to `/mnt/phone` on Arch Linux (rootless). |
 | **`rg` / `fd`** | `ripgrep`, `fd` | **Blazing Search** | Sub-millisecond typeahead filesystem search across laptop drives. |
 | **`ffmpeg`** | `ffmpeg` | **File Previews & Thumbnails** | Rapid video keyframe extraction and image downscaling for 128x128 cached thumbnails. |
-| **`dms`** | `dms` (Dux Shell) | **Desktop Lock & Proximity** | IPC session locking (`dms ipc call lock lock/isLocked`) and keep-awake idle inhibition (`dms ipc call inhibit enable/disable`). |
+| **`dms` / `caelestia`** | `dms` / `caelestia-shell` | **Desktop Lock & Proximity** | IPC session locking (`dms ipc call lock ...`, `caelestia shell lock ...`) and shell idle inhibition. |
 
 ---
 
@@ -96,9 +98,8 @@ printf "%-18s: %s\n" \
   "adb" "$(which adb 2>/dev/null || echo 'MISSING')" \
   "7z" "$(which 7z 2>/dev/null || echo 'MISSING')" \
   "scrcpy" "$(which scrcpy 2>/dev/null || echo 'MISSING')" \
-  "wl-copy" "$(which wl-copy 2>/dev/null || echo 'MISSING')" \
   "rg" "$(which rg 2>/dev/null || echo 'MISSING')" \
   "fd" "$(which fd 2>/dev/null || echo 'MISSING')" \
   "pipewire" "$(which pipewire 2>/dev/null || echo 'MISSING')" \
-  "sshfs" "$(which sshfs 2>/dev/null || echo 'MISSING')"
+  "madbfs" "$(which madbfs 2>/dev/null || echo 'MISSING')"
 ```

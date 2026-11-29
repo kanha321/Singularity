@@ -4,24 +4,25 @@ use singularity_core::error::{CoreError, Result};
 use singularity_core::host::{HostClipboardPort, HostLauncherPort, HostLockerPort, HostNotifierPort};
 use singularity_protocol::PhoneNotification;
 use crate::clipboard::ClipboardSyncState;
-use crate::lock_watcher::adapter::LockerAdapter;
+use crate::display::DisplayBackend;
+use crate::lock_watcher::adapter::ShellAdapter;
 use crate::lock_watcher::session;
 use crate::notification::NotificationHub;
-use crate::wayland::WaylandClipboardWriter;
 
 pub struct DaemonClipboardAdapter {
     pub clip_sync: Arc<ClipboardSyncState>,
+    pub display: Arc<dyn DisplayBackend>,
 }
 
 #[async_trait]
 impl HostClipboardPort for DaemonClipboardAdapter {
     async fn set_clipboard(&self, text: &str) -> Result<()> {
         let payload = text.to_string();
-        tokio::task::spawn_blocking(move || {
-            let _ = WaylandClipboardWriter::write_text(&payload);
-        })
-        .await
-        .map_err(|e| CoreError::FeatureError { feature: "clipboard", message: e.to_string() })?;
+        let display = Arc::clone(&self.display);
+        tokio::task::spawn_blocking(move || display.write_clipboard(&payload))
+            .await
+            .map_err(|e| CoreError::FeatureError { feature: "clipboard", message: e.to_string() })?
+            .map_err(|e| CoreError::FeatureError { feature: "clipboard", message: e.to_string() })?;
         Ok(())
     }
 
@@ -32,7 +33,7 @@ impl HostClipboardPort for DaemonClipboardAdapter {
 }
 
 pub struct DaemonLockerAdapter {
-    pub adapter: Arc<dyn LockerAdapter>,
+    pub adapter: Arc<dyn ShellAdapter>,
 }
 
 #[async_trait]
@@ -77,13 +78,8 @@ impl HostNotifierPort for DaemonNotifierAdapter {
 
     async fn notify_alert(&self, title: &str, body: &str, critical: bool) -> Result<()> {
         let (t, b) = (title.to_string(), body.to_string());
-        let urg = if critical { "critical" } else { "normal" };
-        let icon = if critical { "dialog-warning" } else { "dialog-information" };
         tokio::spawn(async move {
-            let _ = tokio::process::Command::new("notify-send")
-                .args(["-u", urg, "-i", icon, "-a", "Singularity", &t, &b])
-                .status()
-                .await;
+            crate::notification::dbus_sender::send_desktop_alert(&t, &b, critical).await;
         });
         Ok(())
     }

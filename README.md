@@ -1,7 +1,17 @@
-# Singularity
+# Singularity `v2.0.0`
 
 > **Next-Generation Hardware Convergence for Linux & Android**  
 > Seamlessly bridge your Linux workstation and Android phone into one continuous computing fabric.
+
+---
+
+## What's New in v2.0.0
+
+- **Modular Single-Purpose Architecture:** Strict one-way crate dependencies (`singularity-core` → `singularity-protocol` → `singularity-client` → `{singularity-daemon, singularity-cli, pam-singularity}`) and small, focused modules behind thin front-door interfaces.
+- **Display & Shell Dependency Inversion:** Unified `DisplayBackend` (Wayland `wl-clipboard-rs` + pure-Rust X11 `x11rb` XFixes/DPMS/ScreenSaver) and extensible `ShellAdapter` registry (`CaelestiaAdapter`, `DmsAdapter`, `HyprlockAdapter`, `X11LockerAdapter`, and universal `LogindAdapter`).
+- **Pure-Rust Host Internals:** Replaced external runtime CLI tools (`wl-clipboard`, `xclip`, `xset`, `which`, `pgrep`, `pkill`, `fuser`, `busctl`, `notify-send`, `loginctl`, `systemctl`) with native `zbus`, `x11rb`, `wl-clipboard-rs`, and `/proc` inspection.
+- **Universal Linux Installer (`./scripts/install.sh`):** Modular single-task scripts organized across `scripts/{common,arch,debian,fedora}/` covering Arch, Debian/Ubuntu, and Fedora with preflight compatibility warnings and `--dry-run` simulation.
+- **Unredacted 2FA / OTP Auto-Copy & Rooted System Mount:** Captures Android 15+ sensitive verification codes automatically (`OtpAutoCopyFeature`) while unlocked, and mounts `/mnt/root` alongside `/mnt/phone` on KernelSU/Magisk devices.
 
 ---
 
@@ -29,7 +39,7 @@ Whether you are typing `sudo` in a terminal, listening to music, managing files 
 - **Remote Lockscreen & Login Greeter Unlock:** Wake your laptop from sleep or cold boot at the greeter, and unlock your desktop session directly from your phone.
 - **Hardware Keyboard Override:** If you prefer typing your password or your phone isn't nearby, pressing `Esc` or typing directly on your PC keyboard instantly cancels the phone prompt with zero delay.
 - **Hold-to-Lock Action Button:** The floating button on your phone dynamically updates with PC session state (**Log In** at greeter, **Unlock** at lockscreen, **Hold to Lock** when logged in). Hold-to-lock features smooth circular progress animation, tactile haptics, and auto-syncs with desktop lock state.
-- **Universal Lock Integration:** Full native support for `systemd-logind` session locking as well as compositors like Hyprland (`hyprlock`) and DankMaterialShell (`dms`).
+- **Universal Lock & Shell Integration:** Pluggable `ShellAdapter` registry with native support for **systemd-logind**, **Hyprland (`hyprlock`)**, **DankMaterialShell (`dms`)**, **Caelestia (`caelestia`)**, and **X11 lockers** (`i3lock`, `slock`, `xsecurelock`, `xdg-screensaver`, `org.freedesktop.ScreenSaver`), configurable with `--display` / `--shell`.
 - **Dynamic Device Identity:** Dynamically resolves and displays real hardware device names and models (e.g., *POCO F5*, *Pixel 8 Pro*) across pairing and authentication events.
 
 ---
@@ -46,9 +56,10 @@ Whether you are typing `sudo` in a terminal, listening to music, managing files 
 
 ---
 
-### 🔔 Bidirectional Notification Sync & Remote Actions
+### 🔔 Bidirectional Notification Sync, 2FA Auto-Copy & Remote Actions
 - **Desktop Alerts on Phone:** Linux desktop notifications (`org.freedesktop.Notifications`) instantly mirror to your Android device with clean app names, icons, and interactive action buttons.
-- **Phone Notifications on Desktop:** Incoming phone notifications mirror seamlessly to your desktop via native notifications with reply and dismiss actions.
+- **Phone Notifications on Desktop (Unredacted):** Incoming Android alerts—including Android 15+ sensitive/redacted notifications and `MessagingStyle` threads—mirror to desktop via native `zbus` notifications with automatic privacy masking (`"•••••• (Locked)"`) when your workstation is locked.
+- **Automated 2FA / OTP Auto-Copy:** `OtpAutoCopyFeature` detects incoming verification codes, copies them directly to your Wayland or X11 clipboard while unlocked, and raises a confirmation alert (toggleable via `singularity feature otp set_enabled`).
 - **Remote Action Execution & Quick Reply:** Tap actions directly from notification popups (e.g., WhatsApp Reply, YouTube controls, Gmail Archive) or use the desktop inline reply prompt (`zenity`) or CLI to send replies straight to your phone.
 
 ---
@@ -68,9 +79,9 @@ Whether you are typing `sudo` in a terminal, listening to music, managing files 
 
 ---
 
-### 📋 Universal Clipboard Sync
-- **Instant Two-Way Synchronization:** Copy any text, URL, or code snippet on your Linux desktop, and it is instantly ready to paste on your phone—and vice-versa.
-- **Zero-Flicker Background Sync:** Operates transparently without opening the app or interrupting your workflow.
+### 📋 Universal Clipboard Sync (Wayland & X11)
+- **Instant Two-Way Synchronization:** Copy any text, URL, or code snippet on your Linux desktop, and it is instantly ready to paste on your phone—and vice-versa—across both **Wayland** (`wl-clipboard-rs`) and **X11** (`x11rb` XFixes/selection owner) with zero external clipboard binaries required.
+- **Zero-Flicker Background Sync:** Operates transparently with echo suppression and lockscreen masking without interrupting your workflow.
 
 ---
 
@@ -85,8 +96,8 @@ Whether you are typing `sudo` in a terminal, listening to music, managing files 
 ---
 
 ### 💾 Transparent Phone Storage on Your PC
-- **Auto-Mounted Drive (`/mnt/phone`):** As soon as your phone connects, its internal storage automatically appears as a regular drive on your Linux workstation. Drag and drop files using your favorite desktop file manager (Nautilus, Dolphin, Thunar, or Yazi).
-- **Rootless & Clean:** Requires no Termux setup or extra servers installed on your phone.
+- **Auto-Mounted Drive (`/mnt/phone` & `/mnt/root`):** As soon as your phone connects, its internal storage automatically appears at `/mnt/phone` on your Linux workstation via FUSE (`madbfs`). Devices with root access (`RootBridge`) also expose `/mnt/root`. Drag and drop files using Nautilus, Dolphin, Thunar, or Yazi.
+- **Zero Phone Dependencies:** Requires no Termux setup or manually managed servers installed on your phone.
 
 ---
 
@@ -129,6 +140,9 @@ Singularity provides a unified command line tool to inspect status, control devi
 | `singularity unmount` | Unmount phone storage |
 | `singularity notifications` | List active mirrored phone notifications |
 | `singularity reply <id> <text>` | Send inline quick reply to notification |
+| `singularity notification <subcmd>` | Dismiss, list, or trigger notification actions |
+| `singularity call <answer\|end>` | Answer or end incoming phone calls |
+| `singularity feature <name> <action> [json]` | Inspect or control pluggable features (e.g. `otp status`) |
 | `singularity devices` | List detected, connected, and paired devices |
 | `singularity use <serial>` | Switch active target device by serial or IP |
 | `singularity pair <serial>` | Add device to trusted paired whitelist |
@@ -139,70 +153,98 @@ Singularity provides a unified command line tool to inspect status, control devi
 
 ## Supported Environments
 
-| Platform / Compositor | Status | Notes |
+| Platform / Subsystem | Status | Notes |
 | :--- | :--- | :--- |
-| **Arch Linux (Hyprland, Niri, Sway, etc.)** | 🟢 **Primary / Verified** | Fully tested and validated on real hardware. Uses standard Wayland protocols, PipeWire, and PAM. Dedicated zero-latency event socket integration when running on Hyprland. |
-| **Fedora Linux (Hyprland, Niri, Sway, etc.)** | 🟡 **Experimental** | Automated setup provided (`setup-fedora.sh`). Built on universal Wayland, systemd-logind, and PipeWire standards, but **not yet tested on real hardware**. |
-| **Other Wayland Compositors (River, GNOME, KDE)** | 🟢 **Universal Fallback** | Core continuity features (Clipboard, Biometric PAM, Audio Routing, Remote Storage, Media Streaming) work natively across all Wayland environments via standard Linux protocols. |
-| **Android Device** | 🟢 **Android 11+** | Tested on Android 16 (Evolution X). Works seamlessly on standard unrooted devices; root (KernelSU/Magisk) is strictly optional for advanced features like system root mounting. |
+| **Arch Linux & Derivatives** *(Arch, EndeavourOS, CachyOS, Manjaro, Garuda, Artix)* | 🟢 **Primary / Verified** | Tested and validated on real hardware. Full setup automated via `./scripts/install.sh`. |
+| **Fedora Linux & RHEL Family** *(Fedora, Nobara, Ultramarine, RHEL, Rocky, Alma)* | 🟡 **Supported (Preflight Tested)** | Automated setup handles RPM Fusion, `/usr/lib64/security`, SELinux (`use_fusefs_home_dirs`), and `firewalld` (`2829/udp`, `8920/tcp`). |
+| **Debian / Ubuntu & Derivatives** *(Debian, Ubuntu, Mint, Pop!_OS, KDE Neon, Zorin, Kali)* | 🟡 **Supported (Preflight Tested)** | Automated setup handles multiarch PAM directories (`/lib/<triplet>/security`), `fdfind` → `fd`, and `rustup` bootstrap (`rustc < 1.80`). |
+| **Wayland & X11 Compositors / WMs** | 🟢 **Universal `DisplayBackend`** | Native **Wayland** (`wl-clipboard-rs`, `wtype`, Hyprland socket2) and **X11** (`x11rb` XFixes clipboard, DPMS wake, ScreenSaver, `i3lock`/`slock`/`xsecurelock`). Edge cases (such as GNOME Wayland blocking `wlr-data-control`) trigger clear installer warnings. |
+| **Android Device** | 🟢 **Android 11+ (API 30+)** | Tested on Android 16 (Evolution X). Works unrooted (`AppBridge` + `ShellBridge`); root (KernelSU/Magisk) is optional for `/mnt/root` and kernel charge limits. |
+
+*Note: Non-Arch/Debian/Fedora distributions (e.g., Alpine, NixOS, Void) are rejected cleanly with a clear unsupported-distro message (you can force a family via `--distro arch|debian|fedora` or preview checks with `--dry-run`).*
 
 ---
 
 ## System Dependencies
 
-The automated setup scripts (`setup.sh` on Arch or `setup-fedora.sh` on Fedora) automatically install and configure these host dependencies:
+Thanks to pure-Rust desktop integrations (`wl-clipboard-rs`, `x11rb`, `zbus`, and `/proc` inspection), Singularity no longer depends on `wl-clipboard`, `xclip`, `xset`, `which`, `pgrep`, `pkill`, `fuser`, `busctl`, `notify-send`, `loginctl`, or `systemctl` binaries at runtime.
 
-| Category | Arch Linux | Fedora Linux | Purpose |
-| :--- | :--- | :--- | :--- |
-| **Android Transport** | `android-tools`, `curl` | `android-tools`, `curl` | Persistent ADB connection (`:5555`), device discovery, and APK download |
-| **Core Compilation** | `rust`, `cargo`, `pam` | `rust`, `cargo`, `gcc`, `clang`, `pam-devel`, `make` | Compiling the daemon and the biometric PAM security module |
-| **Audio Routing** | `pipewire`, `wireplumber` | `pipewire`, `wireplumber`, `pulseaudio-utils` | Live audio capture, sink routing (`pactl`), and latency control |
-| **Wayland Clipboard** | `wl-clipboard` | `wl-clipboard` | Universal Wayland clipboard synchronization (`wlr-data-control`) |
-| **Storage & Previews** | `madbfs`, `fuse3`, `ripgrep`, `fd`, `7zip`, `ffmpeg` | `madbfs` (via cargo), `fuse3`, `ripgrep`, `fd-find`, `7zip`, `ffmpeg` | Phone drive mounting (`/mnt/phone`), fast search, archive inspection, and thumbnails |
-| **Video & Camera** | `scrcpy`, `v4l2loopback-dkms` | `scrcpy`, `akmod-v4l2loopback` | High-throughput capture highway and wireless continuity webcam |
-| **Optional Lockers** *(Optional)* | `hyprlock`, `swaylock`, `dms` | `hyprlock`, `swaylock`, `dms` | Screen lock/unlock detection (Singularity auto-detects your locker or falls back to `systemd-logind`) |
+The universal installer (`./scripts/install.sh`) installs and configures remaining host dependencies automatically:
 
-*Note: On Fedora, multimedia and hardware packages (`ffmpeg`, `scrcpy`, `akmod-v4l2loopback`) are installed via RPM Fusion. DankMaterialShell (DMS) is strictly optional; if you happen to use DMS, pass `--dms` to configure its custom QML focus fix. If you wish to build the Android APK from source using `--build-apk`, Java 21 (`java-21-openjdk-devel`) and the Android SDK are also required.*
+| Category | Arch Linux | Debian / Ubuntu | Fedora Linux | Purpose |
+| :--- | :--- | :--- | :--- | :--- |
+| **Android Transport** | `android-tools`, `curl` | `adb`, `curl` | `android-tools`, `curl` | Persistent ADB transport (`:5555`), reverse tunnels (`:8920`), APK download |
+| **Core Build & PAM** | `base-devel`, `rust`, `pam` | `build-essential`, `pkg-config`, `libpam0g-dev`, `libssl-dev`, `rustup` (`>=1.80`) | `rust`, `cargo`, `gcc`, `gcc-c++`, `clang`, `make`, `pam-devel`, `openssl-devel` | Compiling daemon/CLI and `pam_singularity.so` |
+| **Audio Routing** | `pipewire`, `wireplumber`, `libpulse` | `pipewire`, `wireplumber`, `pulseaudio-utils` | `pipewire`, `wireplumber`, `pulseaudio-utils` | Live audio capture, sink routing (`pactl`), latency presets |
+| **Display & Clipboard** | Built-in (`wl-clipboard-rs`, `x11rb`) | Built-in (`wl-clipboard-rs`, `x11rb`) | Built-in (`wl-clipboard-rs`, `x11rb`) | Pure-Rust Wayland (`wlr-data-control`) & X11 (`XFixes`/`DPMS`/`ScreenSaver`) backends |
+| **Storage, Search & UI** | `madbfs`, `fuse3`, `ripgrep`, `fd`, `7zip`, `ffmpeg`, `zenity` | `madbfs`, `fuse3`, `libfuse3-dev`, `ripgrep`, `fd-find`, `7zip` / `p7zip-full`, `ffmpeg`, `zenity` | `madbfs`, `fuse3`, `fuse3-devel`, `ripgrep`, `fd-find`, `7zip`, `ffmpeg`, `zenity` | `/mnt/phone` FUSE mount, fast search, archives, thumbnails, notification replies |
+| **Video & Camera** | `scrcpy`, `v4l2loopback-dkms` | `scrcpy`, `v4l2loopback-dkms` | `scrcpy`, `akmod-v4l2loopback` *(RPM Fusion)* | High-throughput mirroring highway and Continuity Camera (`/dev/video*`) |
+| **Security & Lockers** | `systemd`, `polkit` + `hyprlock`/`dms`/`caelestia`/`i3lock` | `systemd`, `polkit` + locker of choice | `systemd`, `polkit`, `policycoreutils-python-utils` | Session tracking, SELinux FUSE booleans, and lock integration |
+
+*Note: DankMaterialShell (`dms`) and Caelestia (`caelestia`) are strictly optional; if using DMS, pass `--dms` (and optionally `--dms-focus-patch`) to configure its lockscreen PAM integration. Building the Android APK from source (`--build-apk`) additionally requires OpenJDK 21 and the Android SDK.*
 
 ---
 
 ## Quick Start
 
-### 1. Arch Linux (Primary)
+### 1. Universal Linux Setup (`Arch`, `Debian/Ubuntu`, `Fedora`)
 
-Clone the repository and run the comprehensive setup script:
+Clone the repository and run the universal modular installer (`scripts/install.sh`):
 
 ```bash
-git clone https://github.com/kanhaji/singularity.git
-cd singularity
-./scripts/setup.sh --all
+git clone https://github.com/kanha321/Singularity.git
+cd Singularity
+
+# Preview system detection & compatibility warnings without changing anything:
+./scripts/install.sh --dry-run
+
+# Run full automated setup (auto-detects Arch, Debian/Ubuntu, or Fedora):
+./scripts/install.sh --all
 ```
 
-The script builds the desktop daemon, installs the PAM biometric module, configures lockscreen integration, and deploys the companion APK to your connected phone.
+Run individual phases anytime as needed:
+
+```bash
+./scripts/install.sh --deps       # Distro packages + madbfs
+./scripts/install.sh --host       # Build daemon/CLI, systemd service, storage, NM & Polkit camera
+./scripts/install.sh --security   # Fedora firewalld + SELinux + dispatcher rules
+./scripts/install.sh --pam        # Compile & install pam_singularity.so + sudo/locker configs
+./scripts/install.sh --dms        # Configure DankMaterialShell PAM (add --dms-focus-patch if needed)
+./scripts/install.sh --android    # Deploy companion APK & grant ADB permissions
+./scripts/install.sh --verify     # Run installation health checks
+```
+
+<details>
+<summary>Modular Installer Directory Structure (<code>scripts/</code>)</summary>
+
+```text
+scripts/
+├── install.sh                   # Universal entrypoint: system profile detection & dispatch
+├── common/
+│   ├── lib/                     # Shared logging, sysinfo detection, idempotent PAM AWK helpers
+│   ├── host/                    # Desktop build, systemd unit, storage mounts, NM & Polkit camera
+│   ├── pam/                     # Shared PAM build, sudo hook, and DMS QML configuration
+│   ├── android/                 # ADB target selection, Gradle APK build, APK deploy & permissions
+│   ├── preflight.sh             # Distro/DE/pipewire/FUSE/v4l2loopback compatibility warnings
+│   └── verify.sh                # Post-install binary, PAM, and systemd health verification
+├── arch/                        # pacman dependencies, AUR/cargo madbfs, /usr/lib/security PAM
+├── debian/                      # apt dependencies, rustup (>=1.80) bootstrap, multiarch PAM
+└── fedora/                      # RPM Fusion, dnf packages, /usr/lib64/security PAM, SELinux & firewalld
+```
+
+</details>
 
 ---
 
-### 2. Fedora Linux (Experimental)
+### 2. Android Companion App (`v2.0.0`)
 
-On Fedora (Hyprland, Niri, Sway, or any Wayland session):
-
-```bash
-./scripts/setup-fedora.sh --all
-```
-
-*Note: The Fedora setup script automatically manages 64-bit PAM directories (`/usr/lib64/security`), SELinux contexts (`restorecon`), and `firewalld` port openings (UDP 2829 & TCP 8920).*
-
----
-
-### 3. Android Companion App
-
-The setup scripts automatically fetch the pre-built companion APK from [GitHub Releases](https://github.com/kanha321/Singularity/releases/tag/v1.0.0) and install it directly to your connected phone. **No Java or Android SDK is required to install or use Singularity.**
+The installer automatically fetches the pre-built companion APK from [GitHub Releases (`v2.0.0`)](https://github.com/kanha321/Singularity/releases/tag/v2.0.0) and installs it directly to your connected phone. **No Java or Android SDK is required to install or use Singularity.**
 
 If you are developing or wish to build the Android app from source:
 
 ```bash
-# Via setup script:
-./scripts/setup.sh --android --build-apk
+# Via universal installer:
+./scripts/install.sh --android --build-apk
 
 # Or directly with Gradle (requires JDK 21 and Android SDK):
 cd android
@@ -210,41 +252,42 @@ cd android
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Open **Singularity** on your phone, ensure Wireless Debugging or USB connection is enabled, and your PC will pair automatically.
+Open **Singularity** on your phone, ensure Wireless Debugging or USB debugging is enabled, and your PC will pair automatically.
 
 ---
 
 ## Architecture Overview
 
-Singularity is built using a clean, layered approach:
+Singularity enforces strict one-way crate boundaries (`singularity-core` → `singularity-protocol` → `singularity-client` → `{singularity-daemon, singularity-cli, pam-singularity}`):
 
 ```text
-┌────────────────────────────────────────────────────────┐
-│                   Android Companion                    │
-│   Jetpack Compose UI • Media Player • Biometric Prompt │
-│         Hardware Keystore (StrongBox/TEE ECDSA)        │
-│             Quick Settings Audio Route Tile            │
-└───────────────────────────┬────────────────────────────┘
-                            │
-               Authenticated TCP Link / ADB
-               Challenge-Response Pairing Bus
-                            │
-┌───────────────────────────▼────────────────────────────┐
-│               Singularity Desktop Daemon               │
-│        Tokio Async Engine • PipeWire Audio Router      │
-│     Wayland Clipboard Watcher • HTTP Streaming Server  │
-│         Cryptographic Nonce & Signature Verifier       │
-└──────────────┬──────────────────────────┬──────────────┘
-               │                          │
-┌──────────────▼───────────┐  ┌───────────▼──────────────┐
-│     Linux System & PAM   │  │   Desktop Compositor     │
-│  pam_singularity • FUSE  │  │ Hyprland / Niri / Sway   │
-│  systemd • NetworkManager│  │ DMS / Hyprlock Locker    │
-└──────────────────────────┘  └──────────────────────────┘
+┌────────────────────────────────────────────────────────────────┐
+│                       Android Companion                        │
+│      Jetpack Compose UI • ExoPlayer • BiometricPrompt (TEE)    │
+│    Hardware Keystore (StrongBox/ECDSA) • QS Audio Route Tile   │
+└───────────────────────────────┬────────────────────────────────┘
+                                │
+                 Authenticated ADB / TCP Link
+             Challenge-Response Bus & HTTP :8920
+                                │
+┌───────────────────────────────▼────────────────────────────────┐
+│                  Singularity Desktop Daemon                    │
+│       Tokio Async Engine • DeviceBridge (Root/Shell/App)       │
+│     DisplayBackend (Wayland / X11) • PipeWire Audio Router     │
+│      Pure-Rust zbus D-Bus & /proc • HTTP Streaming Server      │
+└───────────────┬───────────────────────────────┬────────────────┘
+                │                               │
+┌───────────────▼─────────────┐   ┌─────────────▼────────────────┐
+│   Linux System & Security   │   │   Display & Shell Adapters   │
+│ pam_singularity • FUSE/7z   │   │  Wayland (wl-clipboard-rs)   │
+│ systemd • NetworkManager    │   │  X11 (x11rb XFixes / DPMS)   │
+│ SELinux & firewalld hooks   │   │  Caelestia/DMS/Hyprlock/X11  │
+└─────────────────────────────┘   └──────────────────────────────┘
 ```
 
-- **Universal Core:** File management, biometric PAM, audio routing, and clipboard synchronization adhere strictly to POSIX, systemd, PipeWire, and Wayland standards.
-- **Graceful Shell Adapters:** If a specific desktop shell or compositor feature (like Hyprland’s socket2) is absent, Singularity gracefully falls back to standard `systemd-logind` and D-Bus interfaces without interruption.
+- **Universal Core (`singularity-core`):** Domain bridges (`RootBridge`, `ShellBridge`, `AppBridge`), pluggable `Feature` registry, clipboard/OTP pipeline, and HTTP file/archive streaming are completely decoupled from display servers and child processes.
+- **Swappable Display & Shell Backends (`DisplayBackend` & `ShellAdapter`):** `singularity-daemon` automatically selects `WaylandBackend` or `X11Backend` (override with `--display wayland|x11`) and dispatches lock/inhibit operations through priority-ordered `ShellAdapter`s (`caelestia`, `dms`, `hyprlock`, `x11`, `logind`, override with `--shell`).
+- **One-Command Multi-Distro Setup:** `./scripts/install.sh` cleanly separates distro package managers, PAM multiarch directories, and security subsystems (`SELinux`, `firewalld`) into isolated, single-responsibility shell scripts.
 
 ---
 

@@ -10,7 +10,8 @@ use singularity_protocol::AudioSinkInfo;
 use crate::audio::AudioWorker;
 use crate::camera::CameraSupervisor;
 use crate::clipboard::ClipboardSyncState;
-use crate::lock_watcher::adapter::LockerAdapter;
+use crate::display::DisplayBackend;
+use crate::lock_watcher::adapter::ShellAdapter;
 use crate::lock_watcher::media_sync::MediaSynchronizer;
 use crate::transport::{AdbTunnel, SharedDeviceBridge};
 
@@ -24,7 +25,8 @@ use self::storage_media_adapters::{DaemonMediaAdapter, DaemonStorageAdapter};
 pub fn build_host_bridge(
     device_bridge: SharedDeviceBridge,
     clip_sync: Arc<ClipboardSyncState>,
-    locker: Arc<dyn LockerAdapter>,
+    display: Arc<dyn DisplayBackend>,
+    locker: Arc<dyn ShellAdapter>,
     camera: CameraSupervisor,
     audio_worker: Arc<Mutex<AudioWorker>>,
     cached_sinks: Arc<Mutex<Vec<AudioSinkInfo>>>,
@@ -34,7 +36,7 @@ pub fn build_host_bridge(
     media_sync: Arc<Mutex<MediaSynchronizer>>,
 ) -> Arc<HostBridge> {
     let bridge = HostBridge::noop()
-        .with_clipboard(Arc::new(DaemonClipboardAdapter { clip_sync }))
+        .with_clipboard(Arc::new(DaemonClipboardAdapter { clip_sync, display }))
         .with_locker(Arc::new(DaemonLockerAdapter { adapter: locker }))
         .with_launcher(Arc::new(DaemonLauncherAdapter))
         .with_notifier(Arc::new(DaemonNotifierAdapter))
@@ -48,15 +50,19 @@ pub fn build_host_bridge(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::display::backend::test_support::FakeDisplayBackend;
+    use crate::display::DisplayServerKind;
     use crate::lock_watcher::adapters::logind::LogindAdapter;
 
     #[tokio::test]
     async fn build_host_bridge_constructs_all_adapters() {
         let clip_sync = Arc::new(ClipboardSyncState::new());
+        let display: Arc<dyn DisplayBackend> = Arc::new(FakeDisplayBackend::new(DisplayServerKind::X11));
         let bridge = build_host_bridge(
             crate::transport::new_shared_device_bridge(),
             clip_sync,
-            Arc::new(LogindAdapter),
+            Arc::clone(&display),
+            Arc::new(LogindAdapter::new(display)),
             CameraSupervisor::new(),
             Arc::new(Mutex::new(AudioWorker::new())),
             Arc::new(Mutex::new(Vec::new())),

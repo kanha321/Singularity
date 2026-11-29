@@ -3,11 +3,12 @@ use std::process::Command;
 use crate::error::{DaemonError, Result};
 
 pub fn check_madbfs_installed() -> Result<()> {
-    match Command::new("which").arg("madbfs").output() {
-        Ok(out) if out.status.success() => Ok(()),
-        _ => Err(DaemonError::Storage(
+    if crate::process::binary_exists("madbfs") {
+        Ok(())
+    } else {
+        Err(DaemonError::Storage(
             "madbfs client not found on host. Install via: yay -S madbfs-bin".into(),
-        )),
+        ))
     }
 }
 

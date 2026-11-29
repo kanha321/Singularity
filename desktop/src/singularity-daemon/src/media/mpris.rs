@@ -1,28 +1,29 @@
+use std::collections::HashMap;
 use singularity_protocol::{MediaAction, MediaState};
-use tokio::process::Command;
+use zbus::zvariant::{ObjectPath, OwnedValue};
+use zbus::{Connection, Proxy};
+use super::mpris_parser::{extract_track_id, parse_mpris_properties};
 
+const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
+const SELF_PLAYER: &str = "org.mpris.MediaPlayer2.singularity";
+const MPRIS_PATH: &str = "/org/mpris/MediaPlayer2";
+const MPRIS_PLAYER_IFACE: &str = "org.mpris.MediaPlayer2.Player";
+const DBUS_PROPS_IFACE: &str = "org.freedesktop.DBus.Properties";
+
+/// Lists active external MPRIS2 players on the user D-Bus session via `zbus`.
 pub async fn list_players() -> Vec<String> {
-    let out = Command::new("busctl")
-        .args(["--user", "--json=short", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames"])
-        .output().await;
-    let stdout = match out {
-        Ok(o) if o.status.success() => o.stdout,
-        _ => return Vec::new(),
+    let Ok(conn) = Connection::session().await else { return Vec::new(); };
+    let Ok(proxy) = Proxy::new(&conn, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus").await else {
+        return Vec::new();
     };
-    let val: serde_json::Value = serde_json::from_slice(&stdout).unwrap_or_default();
-    let mut players = Vec::new();
-    if let Some(arr) = val.get("data").and_then(|d| d.get(0)).and_then(|d| d.as_array()) {
-        for name in arr {
-            if let Some(s) = name.as_str() {
-                if s.starts_with("org.mpris.MediaPlayer2.") && !s.starts_with("org.mpris.MediaPlayer2.singularity") {
-                    players.push(s.to_string());
-                }
-            }
-        }
-    }
-    players
+    let names: Vec<String> = proxy.call("ListNames", &()).await.unwrap_or_default();
+    names
+        .into_iter()
+        .filter(|s| s.starts_with(MPRIS_PREFIX) && !s.starts_with(SELF_PLAYER))
+        .collect()
 }
 
+/// Queries the currently playing (or paused fallback) MPRIS player state over `zbus`.
 pub async fn get_active_media_state(host_ip: Option<&str>, port: u16) -> Option<MediaState> {
     let players = list_players().await;
     if players.is_empty() { return None; }
@@ -41,107 +42,56 @@ pub async fn get_active_media_state(host_ip: Option<&str>, port: u16) -> Option<
 }
 
 async fn query_player_state(player: &str, host_ip: Option<&str>, port: u16) -> Option<MediaState> {
-    let out = Command::new("busctl")
-        .args(["--user", "--json=short", "call", player, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "GetAll", "s", "org.mpris.MediaPlayer2.Player"])
-        .output().await.ok()?;
-    if !out.status.success() { return None; }
-    let val: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    let dict = val.get("data")?.get(0)?;
-
-    let status = dict.get("PlaybackStatus")?.get("data")?.as_str()?.to_string();
-    let pos_us = dict.get("Position").and_then(|p| p.get("data")).and_then(|p| p.as_i64()).unwrap_or(0);
-    let meta = dict.get("Metadata").and_then(|m| m.get("data"));
-
-    let title = meta.and_then(|m| m.get("xesam:title")).and_then(|t| t.get("data")).and_then(|t| t.as_str()).unwrap_or("").to_string();
-    if title.is_empty() && status == "Stopped" { return None; }
-
-    let artist = meta.and_then(|m| m.get("xesam:artist")).and_then(|a| a.get("data"))
-        .map(|a| {
-            if let Some(arr) = a.as_array() {
-                arr.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(", ")
-            } else if let Some(s) = a.as_str() { s.to_string() } else { String::new() }
-        }).unwrap_or_default();
-
-    let album = meta.and_then(|m| m.get("xesam:album")).and_then(|a| a.get("data")).and_then(|a| a.as_str()).unwrap_or("").to_string();
-    let len_us = meta.and_then(|m| m.get("mpris:length")).and_then(|l| l.get("data")).and_then(|l| l.as_i64()).unwrap_or(0);
-    let raw_art = meta.and_then(|m| m.get("mpris:artUrl")).and_then(|u| u.get("data")).and_then(|u| u.as_str());
-
-    let art_url = raw_art.map(|u| {
-        if u.starts_with("file://") {
-            let path = u.trim_start_matches("file://");
-            let host = host_ip.unwrap_or("127.0.0.1");
-            format!("http://{}:{}/api/media/art?path={}", host, port, url_encode(path))
-        } else {
-            u.to_string()
-        }
-    });
-
-    Some(MediaState {
-        player: player.to_string(),
-        title, artist, album, art_url, art_base64: None, status,
-        position_ms: (pos_us.max(0) / 1000) as u64,
-        duration_ms: (len_us.max(0) / 1000) as u64,
-        can_play: dict.get("CanPlay").and_then(|b| b.get("data")).and_then(|b| b.as_bool()).unwrap_or(true),
-        can_pause: dict.get("CanPause").and_then(|b| b.get("data")).and_then(|b| b.as_bool()).unwrap_or(true),
-        can_next: dict.get("CanGoNext").and_then(|b| b.get("data")).and_then(|b| b.as_bool()).unwrap_or(false),
-        can_prev: dict.get("CanGoPrevious").and_then(|b| b.get("data")).and_then(|b| b.as_bool()).unwrap_or(false),
-        can_seek: dict.get("CanSeek").and_then(|b| b.get("data")).and_then(|b| b.as_bool()).unwrap_or(false),
-    })
+    let conn = Connection::session().await.ok()?;
+    let proxy = Proxy::new(&conn, player, MPRIS_PATH, DBUS_PROPS_IFACE).await.ok()?;
+    let props: HashMap<String, OwnedValue> = proxy.call("GetAll", &(MPRIS_PLAYER_IFACE,)).await.ok()?;
+    parse_mpris_properties(player, &props, host_ip, port)
 }
 
+/// Dispatches transport or seek commands directly to an MPRIS player over `zbus`.
 pub async fn execute_media_action(action: &MediaAction) {
+    let Ok(conn) = Connection::session().await else { return; };
+    if action.command == "seek" {
+        if let Some(pos_ms) = action.position_ms {
+            seek_player(&conn, &action.player, (pos_ms * 1000) as i64).await;
+        }
+        return;
+    }
     let method = match action.command.as_str() {
         "play_pause" => "PlayPause",
         "play" => "Play",
         "pause" => "Pause",
         "next" => "Next",
         "previous" => "Previous",
-        "seek" => {
-            if let Some(pos_ms) = action.position_ms {
-                seek_player(&action.player, pos_ms * 1000).await;
-            }
-            return;
-        }
         _ => return,
     };
-    let _ = Command::new("busctl")
-        .args(["--user", "call", &action.player, "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", method])
-        .status().await;
-}
-
-async fn seek_player(player: &str, pos_us: u64) {
-    let track_id = get_track_id(player).await.unwrap_or_else(|| "/org/mpris/MediaPlayer2/TrackList/NoTrack".to_string());
-    let _ = Command::new("busctl")
-        .args(["--user", "call", player, "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player", "SetPosition", "ox", &track_id, &pos_us.to_string()])
-        .status().await;
-}
-
-async fn get_track_id(player: &str) -> Option<String> {
-    let out = Command::new("busctl")
-        .args(["--user", "--json=short", "call", player, "/org/mpris/MediaPlayer2", "org.freedesktop.DBus.Properties", "Get", "ss", "org.mpris.MediaPlayer2.Player", "Metadata"])
-        .output().await.ok()?;
-    let val: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-    val.get("data")?.get(0)?.get("mpris:trackid")?.get("data")?.as_str().map(|s| s.to_string())
-}
-
-fn url_encode(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.' || b == b'/' {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{:02X}", b));
-        }
+    if let Ok(proxy) = Proxy::new(&conn, action.player.as_str(), MPRIS_PATH, MPRIS_PLAYER_IFACE).await {
+        let _: std::result::Result<(), _> = proxy.call(method, &()).await;
     }
-    out
+}
+
+async fn seek_player(conn: &Connection, player: &str, pos_us: i64) {
+    let track_id = get_track_id(conn, player).await
+        .unwrap_or_else(|| "/org/mpris/MediaPlayer2/TrackList/NoTrack".to_string());
+    let Ok(path) = ObjectPath::try_from(track_id.as_str()) else { return; };
+    if let Ok(proxy) = Proxy::new(conn, player, MPRIS_PATH, MPRIS_PLAYER_IFACE).await {
+        let _: std::result::Result<(), _> = proxy.call("SetPosition", &(path, pos_us)).await;
+    }
+}
+
+async fn get_track_id(conn: &Connection, player: &str) -> Option<String> {
+    let proxy = Proxy::new(conn, player, MPRIS_PATH, DBUS_PROPS_IFACE).await.ok()?;
+    let val: OwnedValue = proxy.call("Get", &(MPRIS_PLAYER_IFACE, "Metadata")).await.ok()?;
+    extract_track_id(&val)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_url_encode() {
-        assert_eq!(url_encode("/tmp/hello world.png"), "/tmp/hello%20world.png");
+    #[tokio::test]
+    async fn list_players_excludes_self_mpris_bus_name() {
+        let players = list_players().await;
+        assert!(players.iter().all(|p| !p.starts_with(SELF_PLAYER)));
     }
 }

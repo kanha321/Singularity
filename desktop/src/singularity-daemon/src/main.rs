@@ -9,6 +9,7 @@ mod config;
 mod constants;
 pub mod crypto;
 mod deployer;
+mod display;
 mod error;
 mod file_server;
 pub mod find;
@@ -16,12 +17,12 @@ mod host_adapters;
 mod lock_watcher;
 mod media;
 pub mod notification;
+mod process;
 mod server;
 mod singleton;
 mod storage;
 mod supervisor;
 mod transport;
-mod wayland;
 
 use std::sync::Arc;
 use clap::Parser;
@@ -60,12 +61,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let camera = camera::CameraSupervisor::new();
     let audio_worker = Arc::new(Mutex::new(audio::AudioWorker::new()));
     let cached_sinks = Arc::new(Mutex::new(Vec::new()));
+    let display = display::resolve_display_backend(config.display.as_deref());
+    display.ensure_env();
     let media_sync = Arc::new(Mutex::new(lock_watcher::MediaSynchronizer::start().await));
-    let locker = lock_watcher::resolve_adapter(None).await;
+    let locker = lock_watcher::resolve_adapter(config.shell.as_deref(), Arc::clone(&display)).await;
 
     let host_bridge = host_adapters::build_host_bridge(
         Arc::clone(&device_bridge),
         Arc::clone(&clip_sync),
+        Arc::clone(&display),
         Arc::clone(&locker),
         camera,
         audio_worker,
@@ -85,14 +89,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Arc::clone(&auth_cache),
     )?;
 
-    let wayland_sync = Arc::clone(&clip_sync);
-    let _watcher_handle = match wayland::start_wayland_watcher(move |text| { wayland_sync.submit_local(text); }) {
-        Ok(h) => { tracing::info!(target: "daemon", "Native Wayland clipboard watcher online"); Some(h) }
-        Err(e) => { tracing::warn!(target: "daemon", error = %e, "Wayland clipboard watcher unavailable"); None }
+    let local_clip_sync = Arc::clone(&clip_sync);
+    let display_kind = display.kind();
+    let _watcher_handle = match display.start_clipboard_watcher(Arc::new(move |text| { local_clip_sync.submit_local(text); })) {
+        Ok(h) => { tracing::info!(target: "daemon", display = %display_kind, "Native desktop clipboard watcher online"); Some(h) }
+        Err(e) => { tracing::warn!(target: "daemon", display = %display_kind, error = %e, "Desktop clipboard watcher unavailable"); None }
     };
 
     let _lock_handle = lock_watcher::start_lock_watcher(
-        Arc::clone(&active_device), auth_cache, locker,
+        Arc::clone(&active_device), auth_cache, Arc::clone(&display), locker,
         Arc::clone(&registry), Arc::clone(&device_bridge), Arc::clone(&host_bridge),
         Arc::clone(&clip_sync), dead_link_tx.clone(),
     );
@@ -106,7 +111,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let supervisor = supervisor::start_supervisor(
         config.adb_address, config.reconnect_interval_secs, config.simulate_non_root, config.auto_mount,
         active_device, Arc::clone(&registry), device_bridge, Arc::clone(&host_bridge),
-        clip_sync, dead_link_tx,
+        clip_sync, Arc::clone(&display), dead_link_tx,
     );
 
     tokio::select! {

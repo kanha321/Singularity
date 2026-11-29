@@ -1,5 +1,5 @@
 use std::time::{Duration, Instant};
-use crate::lock_watcher::adapter::LockerAdapter;
+use crate::lock_watcher::adapter::ShellAdapter;
 use crate::lock_watcher::input_activity::InputActivityTracker;
 
 pub struct ProximityLockManager {
@@ -19,7 +19,7 @@ impl ProximityLockManager {
         Self { is_connected: false, idle_inhibited: false, disconnected_at: None, activity_tracker, lock_delay }
     }
 
-    pub async fn on_connected(&mut self, adapter: &dyn LockerAdapter) {
+    pub async fn on_connected(&mut self, adapter: &dyn ShellAdapter) {
         if !self.idle_inhibited {
             if let Err(e) = adapter.inhibit_idle().await {
                 tracing::warn!(target: "proximity", "Failed to inhibit idle: {}", e);
@@ -32,7 +32,7 @@ impl ProximityLockManager {
         self.disconnected_at = None;
     }
 
-    pub async fn on_disconnected(&mut self, adapter: &dyn LockerAdapter) {
+    pub async fn on_disconnected(&mut self, adapter: &dyn ShellAdapter) {
         if self.is_connected {
             self.is_connected = false;
             if self.idle_inhibited {
@@ -45,7 +45,7 @@ impl ProximityLockManager {
         }
     }
 
-    pub async fn check_inactivity_lock(&mut self, adapter: &dyn LockerAdapter, is_locked: bool) {
+    pub async fn check_inactivity_lock(&mut self, adapter: &dyn ShellAdapter, is_locked: bool) {
         if is_locked {
             self.disconnected_at = None;
             return;
@@ -79,8 +79,11 @@ mod tests {
     }
 
     #[async_trait]
-    impl LockerAdapter for MockAdapter {
+    impl ShellAdapter for MockAdapter {
         fn name(&self) -> &'static str { "mock" }
+        fn supported_displays(&self) -> &'static [crate::display::DisplayServerKind] {
+            &[crate::display::DisplayServerKind::Wayland, crate::display::DisplayServerKind::X11]
+        }
         async fn is_available(&self) -> bool { true }
         async fn is_locked(&self) -> bool { self.locked.load(Ordering::Relaxed) }
         async fn lock(&self) -> Result<()> { self.locked.store(true, Ordering::Relaxed); Ok(()) }

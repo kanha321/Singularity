@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.0"
+version = "2.0.0"
 edition = "2021"
 authors = ["Singularity Contributors"]
 license = "MIT OR Apache-2.0"
@@ -32,8 +32,9 @@ byteorder = "1.5"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
-# Wayland Integration
+# Display Server Backends (Wayland & X11)
 wl-clipboard-rs = "0.9"
+x11rb = { version = "0.13", features = ["xfixes", "dpms", "screensaver", "xtest"] }
 
 # Diagnostics & Logging
 tracing = "0.1"

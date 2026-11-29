@@ -14,11 +14,11 @@ pub enum DaemonError {
     #[error("Failed to bind UNIX domain socket at '{0}': {1}")]
     SocketBindFailed(String, std::io::Error),
 
-    #[error("Wayland paste/watch error: {0}")]
-    WaylandPaste(#[from] wl_clipboard_rs::paste::Error),
+    #[error("Display server error: {0}")]
+    Display(String),
 
-    #[error("Wayland copy error: {0}")]
-    WaylandCopy(#[from] wl_clipboard_rs::copy::Error),
+    #[error("Clipboard backend error: {0}")]
+    Clipboard(String),
 
     #[error("ADB tunnel error: {0}")]
     AdbTunnel(String),
@@ -43,5 +43,11 @@ mod tests {
     fn socket_bind_error_displays_path() {
         let err = DaemonError::SocketBindFailed("/tmp/sock".into(), std::io::Error::new(std::io::ErrorKind::AddrInUse, "in use"));
         assert!(err.to_string().contains("/tmp/sock"));
+    }
+
+    #[test]
+    fn display_and_clipboard_errors_include_message() {
+        assert!(DaemonError::Display("no X11 display".into()).to_string().contains("no X11 display"));
+        assert!(DaemonError::Clipboard("selection timeout".into()).to_string().contains("selection timeout"));
     }
 }

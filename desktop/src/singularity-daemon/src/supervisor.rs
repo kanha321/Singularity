@@ -5,6 +5,7 @@ use singularity_core::bridge::{AppBridge, DeviceBridge, DeviceInfo, RootBridge, 
 use singularity_core::{FeatureRegistry, HostBridge};
 use singularity_protocol::constants::APP_PACKAGE_NAME;
 use crate::clipboard::{ClipboardBridge, ClipboardSyncState};
+use crate::display::DisplayBackend;
 use crate::transport::{
     resolve_active_device, AdbRootRunner, AdbShellRunner, ChannelClipboardSink, DaemonAppTransport,
     ScrcpySession, SharedDeviceBridge,
@@ -21,10 +22,11 @@ pub fn start_supervisor(
     device_bridge_slot: SharedDeviceBridge,
     host_bridge: Arc<HostBridge>,
     clip_sync: Arc<ClipboardSyncState>,
+    display: Arc<dyn DisplayBackend>,
     dead_link_tx: watch::Sender<u64>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let bridge = ClipboardBridge::with_state(Arc::clone(&clip_sync));
+        let bridge = ClipboardBridge::new(Arc::clone(&clip_sync), Arc::clone(&display));
         loop {
             let target_device = match resolve_active_device(&configured_address).await {
                 Some(dev) => { *active_device.write().await = dev.clone(); dev }

@@ -1,6 +1,7 @@
 pub mod arbitration;
 pub mod hub;
 pub mod mpris;
+mod mpris_parser;
 pub mod player;
 pub mod server;
 #[allow(unused_imports)]

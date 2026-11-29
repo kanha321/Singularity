@@ -1,19 +1,9 @@
-pub mod reader;
-pub mod watcher;
-pub mod writer;
-
 use std::path::PathBuf;
 
-#[allow(unused_imports)]
-pub use reader::extract_text_from_offer;
-#[allow(unused_imports)]
-pub use watcher::{select_preferred_mime_type, start_wayland_watcher, WaylandWatcherHandle};
-#[allow(unused_imports)]
-pub use writer::WaylandClipboardWriter;
-
-/// Ensures WAYLAND_DISPLAY and XDG_RUNTIME_DIR are set in the process environment.
-/// If running under systemd or headless boot where WAYLAND_DISPLAY is not yet exported,
-/// auto-detects the active Wayland socket (e.g. wayland-1, wayland-0) in XDG_RUNTIME_DIR.
+/// Ensures `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR` are set in the process environment.
+///
+/// Under `systemd --user` or early boot where `WAYLAND_DISPLAY` is not yet exported,
+/// detects the active Wayland socket (`wayland-1`, `wayland-0`, etc.) in `XDG_RUNTIME_DIR`.
 pub fn ensure_wayland_env() {
     let runtime_dir = std::env::var("XDG_RUNTIME_DIR")
         .unwrap_or_else(|_| format!("/run/user/{}", unsafe { libc::getuid() }));
@@ -50,7 +40,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_ensure_wayland_env_does_not_panic() {
+    fn ensure_wayland_env_does_not_panic() {
         ensure_wayland_env();
     }
 }

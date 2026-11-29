@@ -1,8 +1,23 @@
 use std::collections::HashMap;
-use tokio::process::Command;
 use zbus::zvariant::Value;
 use zbus::Connection;
 use singularity_protocol::PhoneNotification;
+
+const NOTIF_DEST: &str = "org.freedesktop.Notifications";
+const NOTIF_PATH: &str = "/org/freedesktop/Notifications";
+
+/// Sends a lightweight desktop alert notification directly via D-Bus (`org.freedesktop.Notifications`).
+pub async fn send_desktop_alert(title: &str, body: &str, critical: bool) {
+    let Ok(conn) = Connection::session().await else { return; };
+    let Ok(proxy) = zbus::Proxy::new(&conn, NOTIF_DEST, NOTIF_PATH, NOTIF_DEST).await else { return; };
+    let icon = if critical { "dialog-warning" } else { "dialog-information" };
+    let mut hints: HashMap<&str, Value> = HashMap::new();
+    hints.insert("urgency", Value::U8(if critical { 2 } else { 1 }));
+    let empty_actions: Vec<&str> = Vec::new();
+    let _: std::result::Result<u32, zbus::Error> = proxy
+        .call("Notify", &("Singularity", 0u32, icon, title, body, empty_actions, hints, -1i32))
+        .await;
+}
 
 pub struct DbusNotificationSender {
     conn: Option<Connection>,
@@ -47,7 +62,7 @@ impl DbusNotificationSender {
                 if let Ok(id) = res { return id; }
             }
         }
-        Self::fallback_notify_send(&app_label, &notif.title, body_text, icon_str, replaces_id).await
+        0
     }
 
     fn clean_app_name(app_name: &str, package_name: &str) -> String {
@@ -72,26 +87,10 @@ impl DbusNotificationSender {
     pub async fn close_notification(&self, id: u32) {
         if id == 0 { return; }
         if let Some(ref conn) = self.conn {
-            if let Ok(proxy) = zbus::Proxy::new(conn, "org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications").await {
+            if let Ok(proxy) = zbus::Proxy::new(conn, NOTIF_DEST, NOTIF_PATH, NOTIF_DEST).await {
                 let _: std::result::Result<(), _> = proxy.call("CloseNotification", &(id,)).await;
             }
         }
-    }
-
-    async fn fallback_notify_send(app_name: &str, title: &str, text: &str, icon: &str, replaces_id: u32) -> u32 {
-        let mut cmd = Command::new("notify-send");
-        cmd.args(["-a", app_name, "-i", icon, "-p"]);
-        if replaces_id > 0 { cmd.args(["-r", &replaces_id.to_string()]); }
-        cmd.arg(title).arg(text);
-
-        if let Ok(out) = cmd.output().await {
-            if out.status.success() {
-                if let Ok(parsed) = String::from_utf8_lossy(&out.stdout).trim().parse::<u32>() {
-                    return parsed;
-                }
-            }
-        }
-        0
     }
 }
 

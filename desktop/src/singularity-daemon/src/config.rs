@@ -26,6 +26,14 @@ pub struct DaemonConfig {
     /// Enable automatic transparent FUSE storage mounting
     #[arg(long, default_value_t = true)]
     pub auto_mount: bool,
+
+    /// Display server backend override ("auto", "wayland", or "x11")
+    #[arg(long, env = "SINGULARITY_DISPLAY")]
+    pub display: Option<String>,
+
+    /// Shell / locker adapter override (e.g., "caelestia", "dms", "hyprlock", "x11", "logind")
+    #[arg(long, env = "SINGULARITY_SHELL")]
+    pub shell: Option<String>,
 }
 
 impl DaemonConfig {
@@ -42,6 +50,8 @@ impl Default for DaemonConfig {
             reconnect_interval_secs: DEFAULT_RECONNECT_SECS,
             simulate_non_root: false,
             auto_mount: true,
+            display: None,
+            shell: None,
         }
     }
 }
@@ -56,6 +66,8 @@ mod tests {
         assert_eq!(config.adb_address, "auto");
         assert_eq!(config.reconnect_interval_secs, 5);
         assert!(!config.simulate_non_root);
+        assert!(config.display.is_none());
+        assert!(config.shell.is_none());
         assert!(config.resolved_socket_path().to_str().unwrap().contains("singularity.sock"));
     }
 
@@ -63,5 +75,16 @@ mod tests {
     fn simulate_non_root_flag_can_be_enabled() {
         let config = DaemonConfig { simulate_non_root: true, ..Default::default() };
         assert!(config.simulate_non_root);
+    }
+
+    #[test]
+    fn display_and_shell_overrides_can_be_configured() {
+        let config = DaemonConfig {
+            display: Some("x11".into()),
+            shell: Some("x11_locker".into()),
+            ..Default::default()
+        };
+        assert_eq!(config.display.as_deref(), Some("x11"));
+        assert_eq!(config.shell.as_deref(), Some("x11_locker"));
     }
 }
