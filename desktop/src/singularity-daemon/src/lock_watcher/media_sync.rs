@@ -8,6 +8,15 @@ pub struct MediaSynchronizer {
 }
 
 impl MediaSynchronizer {
+    #[cfg(test)]
+    pub fn noop() -> Self {
+        Self {
+            hub: PhoneMediaHub::new(),
+            server: None,
+            arbitrator: MediaArbitrator::new(),
+        }
+    }
+
     pub async fn start() -> Self {
         let hub = PhoneMediaHub::new();
         let server = match PhoneMediaServer::start(hub.clone()).await {

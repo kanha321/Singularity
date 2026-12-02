@@ -72,7 +72,7 @@ mod tests {
             Arc::new(Mutex::new(Vec::new())),
             Arc::new(Mutex::new(None)),
             false,
-            Arc::new(Mutex::new(MediaSynchronizer::start().await)),
+            Arc::new(Mutex::new(MediaSynchronizer::noop())),
         );
         assert!(bridge.notifier().active_notifications().await.is_empty());
     }

@@ -1,10 +1,14 @@
 use singularity_protocol::{MediaAction, MediaState};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::{mpsc, Mutex, RwLock};
 
 #[derive(Clone)]
 pub struct PhoneMediaHub {
     current: Arc<RwLock<Option<MediaState>>>,
+    last_art: Arc<RwLock<Option<(u64, String)>>>,
     action_tx: mpsc::UnboundedSender<MediaAction>,
     action_rx: Arc<Mutex<mpsc::UnboundedReceiver<MediaAction>>>,
 }
@@ -14,6 +18,7 @@ impl PhoneMediaHub {
         let (action_tx, action_rx) = mpsc::unbounded_channel();
         Self {
             current: Arc::new(RwLock::new(None)),
+            last_art: Arc::new(RwLock::new(None)),
             action_tx,
             action_rx: Arc::new(Mutex::new(action_rx)),
         }
@@ -23,16 +28,32 @@ impl PhoneMediaHub {
         self.current.read().await.clone()
     }
 
-    pub async fn update_media(&self, mut media: Option<MediaState>) {
+    /// Updates cached phone media state and returns `true` if MPRIS properties should be signalled.
+    pub async fn update_media(&self, mut media: Option<MediaState>) -> bool {
         if let Some(ref mut m) = media {
             if let Some(ref b64) = m.art_base64 {
-                if let Some(path) = save_art_cache(b64) {
-                    m.art_url = Some(format!("file://{}", path));
+                let art_hash = hash_str(b64);
+                let cached = self.last_art.read().await.clone();
+                let path = match cached {
+                    Some((prev_hash, prev_path)) if prev_hash == art_hash && Path::new(&prev_path).exists() => {
+                        Some(prev_path)
+                    }
+                    _ => save_art_cache(b64),
+                };
+                if let Some(ref p) = path {
+                    let needs_store = self.last_art.read().await.as_ref().map(|(h, _)| *h) != Some(art_hash);
+                    if needs_store {
+                        *self.last_art.write().await = Some((art_hash, p.clone()));
+                    }
+                    m.art_url = Some(format!("file://{}", p));
                 }
                 m.art_base64 = None;
             }
         }
-        *self.current.write().await = media;
+        let mut current = self.current.write().await;
+        let changed = media_properties_changed(&current, &media);
+        *current = media;
+        changed
     }
 
     pub async fn send_command(&self, command: &str) {
@@ -56,6 +77,25 @@ impl PhoneMediaHub {
     pub fn pop_action(&self) -> Option<MediaAction> {
         let mut rx = self.action_rx.try_lock().ok()?;
         rx.try_recv().ok()
+    }
+}
+
+pub fn hash_str(s: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    s.hash(&mut hasher);
+    hasher.finish()
+}
+
+pub fn media_properties_changed(prev: &Option<MediaState>, next: &Option<MediaState>) -> bool {
+    match (prev, next) {
+        (None, None) => false,
+        (Some(a), Some(b)) => {
+            a.player != b.player || a.title != b.title || a.artist != b.artist || a.album != b.album
+                || a.art_url != b.art_url || a.status != b.status || a.duration_ms != b.duration_ms
+                || a.can_play != b.can_play || a.can_pause != b.can_pause || a.can_next != b.can_next
+                || a.can_prev != b.can_prev || a.can_seek != b.can_seek
+        }
+        _ => true,
     }
 }
 
@@ -120,11 +160,19 @@ mod tests {
             can_seek: true,
         };
 
-        hub.update_media(Some(media)).await;
+        assert!(hub.update_media(Some(media.clone())).await);
         let current = hub.get_media().await.expect("media present");
         assert_eq!(current.title, "Song A");
         assert!(current.art_url.as_ref().unwrap().starts_with("file://"));
         assert!(current.art_base64.is_none());
+
+        let mut progressed = media;
+        progressed.position_ms = 22000;
+        assert!(!hub.update_media(Some(progressed.clone())).await);
+        assert_eq!(hub.get_media().await.unwrap().position_ms, 22000);
+
+        progressed.status = "Paused".to_string();
+        assert!(hub.update_media(Some(progressed)).await);
 
         hub.send_command("play_pause").await;
         let act = hub.pop_action().expect("action present");

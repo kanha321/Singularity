@@ -13,6 +13,8 @@ impl PhoneMediaServer {
         let player = PhonePlayerInterface { hub: hub.clone() };
 
         let conn = zbus::connection::Builder::session()?
+            .allow_name_replacements(false)
+            .replace_existing_names(true)
             .name("org.mpris.MediaPlayer2.singularity")?
             .serve_at("/org/mpris/MediaPlayer2", root)?
             .serve_at("/org/mpris/MediaPlayer2", player)?
@@ -37,8 +39,9 @@ impl PhoneMediaServer {
     }
 
     pub async fn update_and_notify(&self, media: Option<singularity_protocol::MediaState>) {
-        self.hub.update_media(media).await;
-        let _ = self.notify_changed().await;
+        if self.hub.update_media(media).await {
+            let _ = self.notify_changed().await;
+        }
     }
 
     #[allow(dead_code)]
