@@ -3,6 +3,7 @@ package com.kanhaji.singularity.feature.home.model
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Speaker
 import androidx.compose.material.icons.outlined.Videocam
@@ -14,6 +15,7 @@ object HomeFeatureCatalog {
         onOpenFiles: () -> Unit,
         onOpenCamera: () -> Unit,
         onOpenAudio: () -> Unit = {},
+        onOpenMonitor: () -> Unit = {},
         audioSubtitle: String = "Laptop & displays",
         isCameraActive: Boolean = false
     ) = listOf(
@@ -62,6 +64,15 @@ object HomeFeatureCatalog {
             statusText = "Browse",
             isHighlighted = true,
             onClick = onOpenFiles
+        ),
+        FeatureCardModel(
+            id = "system_monitor_feature",
+            title = "System Monitor",
+            subtitle = "Live CPU, RAM & processes",
+            icon = Icons.Outlined.MonitorHeart,
+            statusText = "Monitor",
+            isHighlighted = true,
+            onClick = onOpenMonitor
         )
     )
 }

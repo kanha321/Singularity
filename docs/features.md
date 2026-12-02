@@ -242,3 +242,21 @@ For a detailed breakdown of the exact scope, boundaries, and portability level o
   - `OtpAutoCopyFeature` (`features/otp.rs`) runs a 4-stage scored extractor (`otp/extractor.rs`: `Copy` action-button matching, intent keyword gate, currency/date/account/unit disqualifiers, proximity scoring, and 60s TTL deduplication).
   - Emits `DeviceEvent::OtpReceived` across the feature bus so `ClipboardFeature` updates the desktop clipboard asynchronously while suppressing clipboard writes whenever the laptop is locked.
   - Supports runtime inspection and toggling via `singularity feature otp status` / `set_enabled`.
+
+---
+
+## 9. Live Linux System & Process Monitor (`MonitorFeature`)
+
+### 9.1 Real-Time 1Hz Procfs Telemetry Stream
+- **What it does:** Streams live Linux workstation CPU, per-core utilization, RAM/swap breakdown, and running process metrics to the Android companion app every 1 second (`1000ms`), with zero polling overhead when no client is watching.
+- **How it works:**
+  - `MonitorSampler` runs an on-demand Tokio sampler loop over `tokio::sync::broadcast`, reading `/proc/stat`, `/proc/meminfo`, `/proc/loadavg`, `/proc/uptime`, `/proc/pid/stat`, `/proc/pid/statm`, `/proc/pid/cmdline`, and `/proc/pid/status` using zero-fork Rust parsers with a `(pid, starttime)` metadata cache.
+  - Exposed on `singularity-daemon` port `8920` as an independent chunked NDJSON stream (`GET /api/system/monitor/stream`), isolated from `AppBridgeService` so audio, biometrics, clipboard, and telephony traffic never contend.
+  - Expensive per-process forensics (`/proc/<pid>/io`, `/proc/<pid>/smaps_rollup`, parent name) are fetched on demand via `GET /api/system/monitor/detail?pid=<N>` only when expanding a process card.
+
+### 9.2 Android Monitor Screen & Expandable Cards
+- **What it does:** Displays a dedicated `System Monitor` entry on Home (`SystemMonitorScreen`) with an expandable system summary card (`MonitorSummaryCard`, per-core breakdown, load average, swap, and rolling CPU/RAM sparklines) and per-process expandable cards (`ExpandableProcessCard`) with rotating right-side chevron arrows (`KeyboardArrowDown`).
+- **Capabilities:**
+  - Defaults CPU percentages to **`0–100%` of total machine CPU**, with an optional **`Per-Core CPU Scale`** toggle (`core_count * 100%`).
+  - Supports live search, sorting (`CPU`, `RAM`, `PID`, `Name`), `Pause 1s` freeze, `Group Apps` (`proc_aggregate`), and `Hide Kernel Threads`.
+  - Dispatches safe POSIX process signals (`SIGTERM`, `SIGKILL`, `SIGSTOP`, `SIGCONT`) through `POST /api/system/monitor/signal` (`MonitorFeature` / `HostMonitorPort`) with explicit confirmation dialogs (`SingularityConfirmDialog`) and `PID <= 1` protection.

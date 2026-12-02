@@ -50,6 +50,7 @@ The Singularity architecture is designed as a layered onion model: core services
 | **Wi-Fi Auto-Reconnection** | 📶 **NetworkManager** | NM Dispatcher (`/etc/NetworkManager/dispatcher.d`) | Wireless ADB enabled (`:5555`) | ❌ No |
 | **Universal System Setup (`install.sh`)**| 📦 **Arch / Debian / Fedora** | Modular scripts in `scripts/{arch,debian,fedora,common}` | Android APK deploy optional | ❌ No |
 | **Transparent Storage Mount (`/mnt/*`)** | 🐧 **Universal Linux** | Userspace FUSE (`sshfs` over ADB TCP tunnel) | Root OpenSSH / SFTP daemon | ⚡ **Yes** |
+| **Live System & Process Monitor** | 🐧 **Universal Linux** | Linux `procfs` (`/proc/*`) + POSIX signals over HTTP `:8920` | Android `SystemMonitorScreen` (`1Hz` NDJSON) | ❌ No |
 | **HTTP File Server & Streaming** | 💻 **OS-Agnostic** | Pure Rust Tokio HTTP engine (Port 8920) | Android File Browser Tab | ❌ No |
 | **Archive Virtual Inspection / Unpack**| 💻 **OS-Agnostic** | Posix process pipe (`7z l -slt`, `7z e`, `7z x`)| Android Archive Viewer | ❌ No |
 | **Browser Tab Transfer (`open-url`)** | 💻 **OS-Agnostic** | HTTP endpoint `/api/browser/open` + Web Extension | Standard Android `am start VIEW` | ❌ No |
@@ -148,6 +149,9 @@ These features depend solely on the Linux Kernel, POSIX system calls, and the PA
 * **Transparent Storage Auto-Mounting (`/mnt/phone`, `/mnt/root`):**
   * **Scope:** Universal Linux FUSE (`fuse3` + `madbfs`).
   * **Permissions:** Runs in unprivileged user space by pointing to pre-created mount directories owned by UID 1000. No root or Termux required for `/mnt/phone` (`/sdcard`).
+* **Live System & Process Monitor (`system_monitor/`):**
+  * **Scope:** Universal Linux `procfs` (`/proc/stat`, `/proc/meminfo`, `/proc/loadavg`, `/proc/<pid>/*`) and POSIX `libc::kill` signals.
+  * **Transport:** Independent on-demand `1Hz` chunked NDJSON stream (`GET /api/system/monitor/stream`), deep inspection (`GET /api/system/monitor/detail`), and signal control (`POST /api/system/monitor/signal`) over HTTP port `8920`.
 
 ---
 

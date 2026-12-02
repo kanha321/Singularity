@@ -1,5 +1,6 @@
 pub mod desktop_adapters;
 pub mod media_adapters;
+pub mod monitor_adapter;
 pub mod storage_media_adapters;
 
 use std::path::PathBuf;
@@ -19,6 +20,7 @@ use self::desktop_adapters::{
     DaemonClipboardAdapter, DaemonLauncherAdapter, DaemonLockerAdapter, DaemonNotifierAdapter,
 };
 use self::media_adapters::{DaemonAudioAdapter, DaemonCameraAdapter};
+use self::monitor_adapter::DaemonMonitorAdapter;
 use self::storage_media_adapters::{DaemonMediaAdapter, DaemonStorageAdapter};
 
 #[allow(clippy::too_many_arguments)]
@@ -43,7 +45,8 @@ pub fn build_host_bridge(
         .with_audio(Arc::new(DaemonAudioAdapter { worker: audio_worker, cached_sinks }))
         .with_camera(Arc::new(DaemonCameraAdapter { supervisor: camera }))
         .with_storage(Arc::new(DaemonStorageAdapter { device_bridge, active_mounts, storage_tunnel, auto_mount_enabled }))
-        .with_media(Arc::new(DaemonMediaAdapter { media_sync }));
+        .with_media(Arc::new(DaemonMediaAdapter { media_sync }))
+        .with_monitor(Arc::new(DaemonMonitorAdapter { sampler: crate::system_monitor::MonitorSampler::new() }));
     Arc::new(bridge)
 }
 

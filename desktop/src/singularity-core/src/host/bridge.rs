@@ -5,6 +5,7 @@ use crate::host::desktop_ports::{
 use crate::host::media_ports::{
     HostAudioPort, HostCameraPort, HostMediaPort, HostStoragePort, NoopMediaPorts,
 };
+use crate::host::monitor_port::{HostMonitorPort, NoopMonitorPort};
 
 /// Composite host OS abstraction bridge isolating features from Linux system APIs.
 #[derive(Clone)]
@@ -17,6 +18,7 @@ pub struct HostBridge {
     camera: Arc<dyn HostCameraPort>,
     storage: Arc<dyn HostStoragePort>,
     media: Arc<dyn HostMediaPort>,
+    monitor: Arc<dyn HostMonitorPort>,
 }
 
 impl HostBridge {
@@ -33,6 +35,7 @@ impl HostBridge {
             camera: media_ports.clone(),
             storage: media_ports.clone(),
             media: media_ports,
+            monitor: Arc::new(NoopMonitorPort),
         }
     }
 
@@ -44,6 +47,7 @@ impl HostBridge {
     pub fn with_camera(mut self, port: Arc<dyn HostCameraPort>) -> Self { self.camera = port; self }
     pub fn with_storage(mut self, port: Arc<dyn HostStoragePort>) -> Self { self.storage = port; self }
     pub fn with_media(mut self, port: Arc<dyn HostMediaPort>) -> Self { self.media = port; self }
+    pub fn with_monitor(mut self, port: Arc<dyn HostMonitorPort>) -> Self { self.monitor = port; self }
 
     pub fn clipboard(&self) -> &Arc<dyn HostClipboardPort> { &self.clipboard }
     pub fn locker(&self) -> &Arc<dyn HostLockerPort> { &self.locker }
@@ -53,6 +57,7 @@ impl HostBridge {
     pub fn camera(&self) -> &Arc<dyn HostCameraPort> { &self.camera }
     pub fn storage(&self) -> &Arc<dyn HostStoragePort> { &self.storage }
     pub fn media(&self) -> &Arc<dyn HostMediaPort> { &self.media }
+    pub fn monitor(&self) -> &Arc<dyn HostMonitorPort> { &self.monitor }
 }
 
 impl Default for HostBridge {

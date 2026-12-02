@@ -93,6 +93,15 @@ pub async fn handle_http_connection(
         ("GET", "/api/media/art") => {
             super::media_router::serve_media_art(&params, &mut write_half).await?;
         }
+        ("GET", "/api/system/monitor/stream") => {
+            super::monitor_router::stream_monitor(&params, &host_bridge, &mut write_half).await?;
+        }
+        ("GET", "/api/system/monitor/detail") => {
+            super::monitor_router::handle_monitor_detail(&params, &host_bridge, &mut write_half).await?;
+        }
+        ("POST", "/api/system/monitor/signal") => {
+            super::monitor_router::handle_monitor_signal(&headers, &mut reader, &mut write_half, &registry, &device_bridge, &host_bridge).await?;
+        }
         ("POST", "/api/fs/mkdir")
         | ("POST", "/api/fs/rename")
         | ("POST", "/api/fs/delete")

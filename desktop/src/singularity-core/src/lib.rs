@@ -14,7 +14,7 @@ pub use self::feature::{
 };
 pub use self::features::{
     builtin_registry, AudioFeature, BiometricFeature, BrowserFeature, CallingFeature,
-    CameraFeature, ClipboardFeature, FindFeature, MediaFeature, NotificationFeature,
-    SessionPowerFeature, StorageFeature,
+    CameraFeature, ClipboardFeature, FindFeature, MediaFeature, MonitorFeature,
+    NotificationFeature, SessionPowerFeature, StorageFeature,
 };
 pub use self::host::HostBridge;

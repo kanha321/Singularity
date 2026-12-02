@@ -63,3 +63,11 @@ data class FileBrowserNavScreen(val path: String = "~") : NavScreen {
         com.kanhaji.singularity.feature.files.FileBrowserScreen(path)
     }
 }
+
+@Serializable
+object SystemMonitorNavScreen : NavScreen {
+    @Composable
+    override fun Content() {
+        com.kanhaji.singularity.feature.monitor.ui.SystemMonitorScreen()
+    }
+}

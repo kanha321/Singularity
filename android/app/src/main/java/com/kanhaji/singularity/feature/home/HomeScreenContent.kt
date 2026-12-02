@@ -29,6 +29,7 @@ import com.kanhaji.singularity.navigation.CameraControlNavScreen
 import com.kanhaji.singularity.navigation.FileBrowserNavScreen
 import com.kanhaji.singularity.navigation.PowerControlsNavScreen
 import com.kanhaji.singularity.navigation.SettingsNavScreen
+import com.kanhaji.singularity.navigation.SystemMonitorNavScreen
 import com.kanhaji.singularity.service.AppBridgeService
 import com.kanhaji.singularity.service.bridge.AppBridgeState
 import com.kanhaji.singularity.ui.components.AppSnackbar
@@ -125,6 +126,7 @@ fun HomeScreenContent() {
                     onOpenFiles = { navigator.navigate(FileBrowserNavScreen()) },
                     onOpenCamera = { navigator.navigate(CameraControlNavScreen) },
                     onOpenAudio = { navigator.navigate(AudioControlNavScreen) },
+                    onOpenMonitor = { navigator.navigate(SystemMonitorNavScreen) },
                     audioSubtitle = when {
                         isListeningToLaptop -> "Listening to PC sound"
                         isRoutingToLaptop -> audioSinks.find { it.name == selectedAudioRoute }?.nick ?: "Laptop audio"

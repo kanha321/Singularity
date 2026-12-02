@@ -7,6 +7,7 @@ pub mod error;
 pub mod event;
 pub mod ipc;
 pub mod media;
+pub mod monitor;
 pub mod notification;
 pub mod scrcpy;
 pub mod status;
@@ -22,6 +23,10 @@ pub use self::error::{ProtocolError, Result};
 pub use self::event::DeviceEvent;
 pub use self::ipc::{AuthProgressEvent, IpcEvent, IpcRequest, IpcResponse};
 pub use self::media::{MediaAction, MediaState};
+pub use self::monitor::{
+    CoreCpuSample, ProcessDetail, ProcessSample, ProcessSignal, ProcessSignalRequest,
+    SystemMonitorSnapshot,
+};
 pub use self::notification::{
     DesktopNotification, NotificationActionInvoke, NotificationButton, NotificationDismiss,
     PhoneNotification,

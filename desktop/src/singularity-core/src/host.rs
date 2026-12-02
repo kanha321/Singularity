@@ -1,6 +1,7 @@
 pub mod bridge;
 pub mod desktop_ports;
 pub mod media_ports;
+pub mod monitor_port;
 
 pub use self::bridge::HostBridge;
 pub use self::desktop_ports::{
@@ -9,3 +10,4 @@ pub use self::desktop_ports::{
 pub use self::media_ports::{
     HostAudioPort, HostCameraPort, HostMediaPort, HostStoragePort, NoopMediaPorts,
 };
+pub use self::monitor_port::{HostMonitorPort, NoopMonitorPort};

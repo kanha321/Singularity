@@ -22,6 +22,7 @@ mod server;
 mod singleton;
 mod storage;
 mod supervisor;
+mod system_monitor;
 mod transport;
 
 use std::sync::Arc;

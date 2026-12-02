@@ -9,6 +9,7 @@ import com.kanhaji.core.theme.manager.ThemeConfig
 import com.kanhaji.core.theme.manager.ThemeManager
 import com.kanhaji.core.theme.manager.ThemeType
 import com.kanhaji.feature.settings.di.settingsModule
+import com.kanhaji.singularity.feature.monitor.di.monitorModule
 import com.materialkolor.PaletteStyle
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
@@ -22,7 +23,7 @@ class SingularityApp : Application() {
 
         startKoin {
             androidContext(this@SingularityApp)
-            modules(coreModules + listOf(settingsModule))
+            modules(coreModules + listOf(settingsModule, monitorModule))
         }
 
         ThemeManager.initialize(
