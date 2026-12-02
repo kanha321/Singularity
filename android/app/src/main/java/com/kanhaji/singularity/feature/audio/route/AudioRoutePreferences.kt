@@ -14,6 +14,11 @@ object AudioRoutePreferences {
     val isLowLatencyMode = MutableStateFlow(getSavedLowLatencyMode())
     val hiddenSinkNames = MutableStateFlow<Set<String>>(getSavedHiddenSinks())
     val showAllDevices = MutableStateFlow(false)
+    @Volatile private var restoredForCurrentSession = false
+
+    fun resetSessionRestore() {
+        restoredForCurrentSession = false
+    }
 
     fun getSavedHiddenSinks(): Set<String> {
         val raw = runCatching {
@@ -77,7 +82,8 @@ object AudioRoutePreferences {
     }
 
     fun restoreIfAvailable(sinks: List<LaptopAudioSink>) {
-        if (!AppBridgeState.isPcConnected.value) return
+        if (!AppBridgeState.isPcConnected.value || restoredForCurrentSession) return
+        restoredForCurrentSession = true
         val preferred = getSavedRoute()
         if (preferred != "phone" && AppBridgeState.selectedAudioRoute.value != preferred) {
             if (preferred == "singularity_phone_sink" || sinks.any { it.name == preferred }) {

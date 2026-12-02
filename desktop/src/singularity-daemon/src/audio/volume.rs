@@ -43,25 +43,22 @@ pub async fn move_sink_input(input_id: u32, target_sink: &str) -> Result<()> {
 
 pub fn parse_scrcpy_sink_input_index(json_str: &str, pid: Option<u32>) -> Option<u32> {
     let array: Vec<serde_json::Value> = serde_json::from_str(json_str).ok()?;
+    let mut fallback_without_pid = None;
     for item in array {
-        let props = match item.get("properties") {
-            Some(p) => p,
-            None => continue,
-        };
-        let is_scrcpy = props.get("application.name").and_then(|v| v.as_str()).map(|n| n.eq_ignore_ascii_case("scrcpy")).unwrap_or(false);
-        let pid_matches = pid.map(|p| {
-            let p_str = p.to_string();
-            match props.get("application.process.id") {
-                Some(serde_json::Value::String(s)) => s == &p_str,
-                Some(serde_json::Value::Number(n)) => n.as_u64() == Some(p as u64),
-                _ => false,
-            }
-        }).unwrap_or(true);
-        if is_scrcpy && pid_matches {
-            return item.get("index").and_then(|v| v.as_u64()).map(|i| i as u32);
+        let Some(props) = item.get("properties") else { continue };
+        let is_scrcpy = props.get("application.name").and_then(|v| v.as_str()).is_some_and(|n| n.eq_ignore_ascii_case("scrcpy"));
+        if !is_scrcpy { continue; }
+        let idx = item.get("index").and_then(|v| v.as_u64()).map(|i| i as u32);
+        match (pid, props.get("application.process.id")) {
+            (None, _) => return idx,
+            (Some(p), Some(serde_json::Value::String(s))) if s == &p.to_string() => return idx,
+            (Some(p), Some(serde_json::Value::Number(n))) if n.as_u64() == Some(p as u64) => return idx,
+            (Some(_), None) | (Some(_), Some(serde_json::Value::Null))
+                if fallback_without_pid.is_none() => { fallback_without_pid = idx; }
+            _ => {}
         }
     }
-    None
+    fallback_without_pid
 }
 
 pub async fn find_scrcpy_sink_input(pid: Option<u32>) -> Option<u32> {
@@ -108,5 +105,11 @@ mod tests {
             "properties": { "application.name": "scrcpy", "application.process.id": 7777 }
         }]);
         assert_eq!(parse_scrcpy_sink_input_index(&sample_num.to_string(), Some(7777)), Some(101));
+
+        let pipewire_no_pid = serde_json::json!([{
+            "index": 49277,
+            "properties": { "application.name": "scrcpy", "node.loop.name": "SDLAudioP39" }
+        }]);
+        assert_eq!(parse_scrcpy_sink_input_index(&pipewire_no_pid.to_string(), Some(104787)), Some(49277));
     }
 }

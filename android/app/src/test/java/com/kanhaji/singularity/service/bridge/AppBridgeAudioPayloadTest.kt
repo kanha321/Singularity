@@ -116,4 +116,36 @@ class AppBridgeAudioPayloadTest {
         assertThat(routeObj.getString("action")).isEqualTo("set_low_latency")
         assertThat(routeObj.getBoolean("low_latency")).isTrue()
     }
+
+    @Test
+    fun parseDaemonPhoneAudioSink_handlesExplicitNullMissingAndValue() {
+        assertThat(AppBridgePayloadHelper.parseDaemonPhoneAudioSink(JSONObject())).isEqualTo(false to null)
+
+        val nullJson = JSONObject().put("phone_audio_sink", JSONObject.NULL)
+        assertThat(AppBridgePayloadHelper.parseDaemonPhoneAudioSink(nullJson)).isEqualTo(true to null)
+
+        val activeJson = JSONObject().put("phone_audio_sink", "alsa_output.hdmi")
+        assertThat(AppBridgePayloadHelper.parseDaemonPhoneAudioSink(activeJson)).isEqualTo(true to "alsa_output.hdmi")
+    }
+
+    @Test
+    fun reconcileDaemonPhoneAudioSink_respectsGracePeriodAndResyncsAfterStop() {
+        AppBridgeState.isPcConnected.value = true
+        AppBridgeState.setAudioRoute("alsa_output.hdmi", nowMs = 10_000L)
+        AppBridgePayloadHelper.buildLockResponse(locked = false, loggedIn = true) // drains pending command
+
+        // Within 3.5s command grace period: keep optimistic selection while daemon spawns scrcpy
+        AppBridgeState.reconcileDaemonPhoneAudioSink(hasField = true, daemonPhoneSink = null, nowMs = 11_000L)
+        assertThat(AppBridgeState.selectedAudioRoute.value).isEqualTo("alsa_output.hdmi")
+
+        // Past grace period with daemon reporting no active phone stream: resync back to phone
+        AppBridgeState.reconcileDaemonPhoneAudioSink(hasField = true, daemonPhoneSink = null, nowMs = 14_000L)
+        assertThat(AppBridgeState.selectedAudioRoute.value).isEqualTo("phone")
+        assertThat(AppBridgeState.isListeningToLaptop.value).isFalse()
+
+        // Daemon reporting active sink externally updates selectedAudioRoute cleanly
+        AppBridgeState.reconcileDaemonPhoneAudioSink(hasField = true, daemonPhoneSink = "singularity_phone_sink", nowMs = 14_500L)
+        assertThat(AppBridgeState.selectedAudioRoute.value).isEqualTo("singularity_phone_sink")
+        assertThat(AppBridgeState.isListeningToLaptop.value).isTrue()
+    }
 }

@@ -34,6 +34,12 @@ object AppBridgePayloadHelper {
         return ActiveAudioRouteInfo.fromJson(obj)
     }
 
+    fun parseDaemonPhoneAudioSink(json: JSONObject): Pair<Boolean, String?> {
+        if (!json.has("phone_audio_sink")) return false to null
+        val raw = if (json.isNull("phone_audio_sink")) null else json.optString("phone_audio_sink", "").ifBlank { null }
+        return true to raw
+    }
+
     fun parseRefreshClipboard(json: JSONObject): String? =
         json.optString("refresh_clipboard", "").takeIf { it.isNotEmpty() }
 

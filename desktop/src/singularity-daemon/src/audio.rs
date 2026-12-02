@@ -1,5 +1,7 @@
 pub mod cards;
+pub mod health;
 pub mod router;
+pub mod scrcpy_proc;
 pub mod server;
 pub mod sinks;
 pub mod volume;

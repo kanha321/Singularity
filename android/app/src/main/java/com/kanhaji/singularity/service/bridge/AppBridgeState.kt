@@ -18,6 +18,10 @@ import java.util.concurrent.atomic.AtomicReference
 
 object AppBridgeState {
     private const val TAG = "SingularityBridgeState"
+    private const val AUDIO_ROUTE_GRACE_MS = 3500L
+
+    val connectionTracker = StreamConnectionTracker()
+    val lastAudioRouteCommandAtMs = AtomicLong(0L)
 
     val currentAuthRequest = MutableStateFlow<PendingAuth?>(null)
     val pcLockState = MutableStateFlow<String>("disconnected")
@@ -50,6 +54,9 @@ object AppBridgeState {
     val lastPacketReceivedMs = AtomicLong(0L); val activeConnections = AtomicInteger(0); val isActivityVisible = AtomicBoolean(false)
 
     fun resetPcDisconnected(context: Context? = null) {
+        connectionTracker.reset()
+        lastAudioRouteCommandAtMs.set(0L)
+        com.kanhaji.singularity.feature.audio.route.AudioRoutePreferences.resetSessionRestore()
         if (!isPcConnected.value && pcLockState.value == "disconnected" && !isCameraStreaming.value && !isCameraMicActive.value) return
         Log.i(TAG, "Transitioning to DISCONNECTED state: resetting all PC values")
         isPcConnected.value = false
@@ -117,8 +124,9 @@ object AppBridgeState {
     fun requestStopCamera() { pendingCameraAction.set("stop") }
     fun requestSwitchLens(lens: String) { selectedCameraLens.value = lens; pendingCameraLens.set(lens); pendingCameraAction.set("switch_lens") }
 
-    fun setAudioRoute(sinkName: String?) {
+    fun setAudioRoute(sinkName: String?, nowMs: Long = System.currentTimeMillis()) {
         val target = sinkName ?: "phone"
+        lastAudioRouteCommandAtMs.set(nowMs)
         selectedAudioRoute.value = target
         com.kanhaji.singularity.feature.audio.route.AudioRoutePreferences.saveRoute(target)
         isListeningToLaptop.value = (target == "singularity_phone_sink")
@@ -129,6 +137,36 @@ object AppBridgeState {
             put("low_latency", com.kanhaji.singularity.feature.audio.route.AudioRoutePreferences.isLowLatencyMode.value)
         }
         pendingAudioRouteCommand.set(cmd)
+    }
+
+    /**
+     * Keeps selectedAudioRoute aligned with the daemon's live AudioWorker state so the UI
+     * never reports a laptop speaker as active after the stream dies or is stopped externally.
+     */
+    fun reconcileDaemonPhoneAudioSink(
+        hasField: Boolean,
+        daemonPhoneSink: String?,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (!hasField) return
+        if (pendingAudioRouteCommand.get() != null) return
+        val lastCmdAt = lastAudioRouteCommandAtMs.get()
+        if (lastCmdAt > 0L && (nowMs - lastCmdAt) < AUDIO_ROUTE_GRACE_MS) return
+
+        when {
+            daemonPhoneSink == "singularity_phone_sink" -> {
+                if (selectedAudioRoute.value != "singularity_phone_sink") selectedAudioRoute.value = "singularity_phone_sink"
+                if (!isListeningToLaptop.value) isListeningToLaptop.value = true
+            }
+            !daemonPhoneSink.isNullOrBlank() -> {
+                if (selectedAudioRoute.value != daemonPhoneSink) selectedAudioRoute.value = daemonPhoneSink
+                if (isListeningToLaptop.value) isListeningToLaptop.value = false
+            }
+            else -> {
+                if (selectedAudioRoute.value != "phone") selectedAudioRoute.value = "phone"
+                if (isListeningToLaptop.value) isListeningToLaptop.value = false
+            }
+        }
     }
 
     fun setSinkVolume(sinkName: String, volume: Int) {

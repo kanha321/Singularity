@@ -71,6 +71,7 @@ impl AppBridgeStream {
         cam_status: &singularity_protocol::CameraStatus, media: Option<&singularity_protocol::MediaState>,
         phone_action: Option<&singularity_protocol::MediaAction>, audio_sinks: Option<&[singularity_protocol::AudioSinkInfo]>,
         active_audio_route: Option<&singularity_protocol::ActiveAudioRouteInfo>,
+        phone_audio_sink: Option<&str>,
         desktop_notifs: Option<&[singularity_protocol::DesktopNotification]>,
         desktop_dismissals: Option<&[singularity_protocol::NotificationDismiss]>,
         action_invokes: Option<&[singularity_protocol::NotificationActionInvoke]>,
@@ -86,7 +87,8 @@ impl AppBridgeStream {
         let mut req = serde_json::json!({
             "action": "lock_state", "locked": locked, "logged_in": logged_in, "isLoggedIn": logged_in,
             "camera_active": cam_status.active, "camera_has_mic": cam_status.has_mic,
-            "camera_lens": lens_str, "file_server_port": DEFAULT_FILE_SERVER_PORT, "media": media
+            "camera_lens": lens_str, "file_server_port": DEFAULT_FILE_SERVER_PORT, "media": media,
+            "phone_audio_sink": phone_audio_sink
         });
         if let Some(s) = audio_sinks { req["audio_sinks"] = serde_json::to_value(s).unwrap_or_default(); }
         if let Some(r) = active_audio_route { req["active_audio_route"] = serde_json::to_value(r).unwrap_or_default(); }

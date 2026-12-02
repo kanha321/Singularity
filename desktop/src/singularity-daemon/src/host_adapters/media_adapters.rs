@@ -32,6 +32,15 @@ impl HostAudioPort for DaemonAudioAdapter {
         compute_active_audio_route(sink.as_deref(), &sinks, phone_media).await
     }
 
+    async fn active_phone_sink(&self) -> Option<String> {
+        self.worker.lock().await.active_phone_sink()
+    }
+
+    async fn ensure_healthy(&self, serial: &str) -> Result<()> {
+        self.worker.lock().await.ensure_healthy(serial).await
+            .map_err(|e| CoreError::FeatureError { feature: "audio", message: e.to_string() })
+    }
+
     async fn set_volume(&self, sink: &str, volume: u32) -> Result<()> {
         crate::audio::set_sink_volume(sink, volume).await
             .map_err(|e| CoreError::FeatureError { feature: "audio", message: e.to_string() })

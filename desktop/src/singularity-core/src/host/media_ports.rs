@@ -10,6 +10,8 @@ use crate::error::Result;
 pub trait HostAudioPort: Send + Sync {
     async fn query_sinks(&self) -> Vec<AudioSinkInfo> { Vec::new() }
     async fn active_route(&self, _phone_media: Option<&MediaState>) -> Option<ActiveAudioRouteInfo> { None }
+    async fn active_phone_sink(&self) -> Option<String> { None }
+    async fn ensure_healthy(&self, _serial: &str) -> Result<()> { Ok(()) }
     async fn set_volume(&self, _sink: &str, _volume: u32) -> Result<()> { Ok(()) }
     async fn set_mute(&self, _sink: &str, _mute: bool) -> Result<()> { Ok(()) }
     async fn set_route(&self, _serial: &str, _target_sink: Option<&str>) -> Result<()> { Ok(()) }

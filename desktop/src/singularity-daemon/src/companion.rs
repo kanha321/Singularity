@@ -43,6 +43,17 @@ pub async fn ping(serial: &str) -> bool {
     send_command(serial, "{\"action\":\"ping\"}").await.map(|r| r.contains("\"ok\":true")).unwrap_or(false)
 }
 
+pub fn parse_audio_pids(resp: &str) -> Option<Vec<u32>> {
+    let v: serde_json::Value = serde_json::from_str(resp.trim()).ok()?;
+    let arr = v.get("audio_pids")?.as_array()?;
+    Some(arr.iter().filter_map(|n| n.as_u64().map(|x| x as u32)).collect())
+}
+
+pub async fn has_live_audio_server(serial: &str) -> Option<bool> {
+    let resp = send_command(serial, "{\"action\":\"status\"}").await?;
+    parse_audio_pids(&resp).map(|pids| !pids.is_empty())
+}
+
 pub async fn kill_audio(serial: &str) -> Option<String> {
     send_command(serial, "{\"action\":\"kill_audio\"}").await
 }
@@ -97,5 +108,12 @@ mod tests {
         let device = DeviceBridge::unrooted(info, Arc::new(ShellBridge::new()), None);
         assert!(ensure_deployed(&device, &FakeAdb).await);
         assert!(launch(&device).await);
+    }
+
+    #[test]
+    fn parse_audio_pids_extracts_active_and_empty_lists() {
+        assert_eq!(parse_audio_pids(r#"{"ok":true,"audio_pids":[29534],"uptime_ms":500}"#), Some(vec![29534]));
+        assert_eq!(parse_audio_pids(r#"{"ok":true,"audio_pids":[]}"#), Some(vec![]));
+        assert_eq!(parse_audio_pids("not-json"), None);
     }
 }

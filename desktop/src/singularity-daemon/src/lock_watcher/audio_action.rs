@@ -37,6 +37,7 @@ pub async fn handle_audio_action(
                 }
                 Some("singularity_phone_sink") => {
                     audio_worker.stop().await;
+                    audio_worker.set_laptop_to_phone(true);
                     let _ = crate::audio::ensure_phone_sink().await;
                     let _ = tokio::process::Command::new("pactl").args(["set-default-sink", "singularity_phone_sink"]).status().await;
                 }
@@ -49,6 +50,7 @@ pub async fn handle_audio_action(
         }
         "start_laptop_stream" => {
             audio_worker.stop().await;
+            audio_worker.set_laptop_to_phone(true);
             let _ = crate::audio::ensure_phone_sink().await;
             let _ = tokio::process::Command::new("pactl").args(["set-default-sink", "singularity_phone_sink"]).status().await;
         }

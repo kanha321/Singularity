@@ -63,6 +63,7 @@ pub fn start_lock_watcher(
             let cur_logged_in = host_bridge.locker().is_logged_in().await;
             let dev_guard = device_bridge.read().await.clone();
             if client.is_none() { client = AppBridgeStream::connect(&adb_address, dev_guard.as_deref()).await.ok(); }
+            if client.is_some() { let _ = host_bridge.audio().ensure_healthy(&adb_address).await; }
 
             if last_sink_refresh.elapsed() >= Duration::from_millis(2000) || cached_sinks.is_empty() {
                 cached_sinks = host_bridge.audio().query_sinks().await;
@@ -82,9 +83,11 @@ pub fn start_lock_watcher(
             let (d_notifs, d_dism, d_actions) = notif_hub.pop_events_for_phone().await;
             let ring_cmd = if client.is_some() { crate::find::pop_ring_request() } else { None };
             if let Some(ref mut stream) = client {
+                let phone_audio_sink = host_bridge.audio().active_phone_sink().await;
                 match stream.exchange(
                     cur_locked, cur_logged_in, &auth_cache, &cam_status, media.as_ref(),
                     phone_action.as_ref(), Some(&cached_sinks), cached_route.as_ref(),
+                    phone_audio_sink.as_deref(),
                     Some(&d_notifs), Some(&d_dism), Some(&d_actions), ring_cmd, pending_refresh_clip.as_deref(),
                 ).await {
                     Ok(actions) => {
@@ -107,7 +110,12 @@ pub fn start_lock_watcher(
                         if last_comp_ping.elapsed() >= Duration::from_secs(5) {
                             last_comp_ping = std::time::Instant::now();
                             let comp_dev = adb_address.clone();
-                            tokio::spawn(async move { crate::companion::ping(&comp_dev).await; });
+                            let dev_opt = dev_guard.clone();
+                            tokio::spawn(async move {
+                                if !crate::companion::ping(&comp_dev).await {
+                                    if let Some(dev) = dev_opt { crate::companion::setup(&dev).await; }
+                                }
+                            });
                         }
                     }
                     Err(e) => {

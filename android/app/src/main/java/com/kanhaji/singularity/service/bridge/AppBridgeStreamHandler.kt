@@ -32,7 +32,8 @@ object AppBridgeStreamHandler {
         onTerminate: () -> Unit,
         onClose: () -> Unit
     ) = withContext(Dispatchers.IO) {
-        AppBridgeState.activeConnections.incrementAndGet()
+        AppBridgeState.activeConnections.set(AppBridgeState.connectionTracker.onStreamOpened())
+        var isLockSession = false
         try {
             val reader = BufferedReader(InputStreamReader(inputStream))
             val writer = PrintWriter(outputStream, true)
@@ -41,14 +42,17 @@ object AppBridgeStreamHandler {
                 val reqStr = line?.trim() ?: continue
                 if (reqStr.isEmpty()) continue
                 AppBridgeState.lastPacketReceivedMs.set(System.currentTimeMillis())
-                if (!AppBridgeState.isPcConnected.value) {
-                    AppBridgeState.isPcConnected.value = true
-                    AppBridgeNotificationHelper.updateHighwayNotification(context, true)
-                    SingularityMediaListenerService.getInstance()?.seedActiveNotifications()
-                }
                 val json = try { JSONObject(reqStr) } catch (_: Exception) {
                     writer.println(JSONObject().put("status", "error").put("message", "invalid json").toString())
                     continue
+                }
+                if (json.optString("action") == "lock_state") {
+                    isLockSession = AppBridgeState.connectionTracker.promoteToLockSession(isLockSession)
+                    if (!AppBridgeState.isPcConnected.value) {
+                        AppBridgeState.isPcConnected.value = true
+                        AppBridgeNotificationHelper.updateHighwayNotification(context, true)
+                        SingularityMediaListenerService.getInstance()?.seedActiveNotifications()
+                    }
                 }
                 val resp = dispatchAction(context, json, writer, onTerminate)
                 if (resp != null) writer.println(resp.toString())
@@ -56,9 +60,12 @@ object AppBridgeStreamHandler {
         } catch (e: Exception) {
             Log.d(TAG, "Stream ended: ${e.message}")
         } finally {
-            AppBridgeState.activeConnections.decrementAndGet()
-            AppBridgeState.isPcConnected.value = false
-            AppBridgeService.onPcDisconnected(context)
+            val shouldDisconnect = AppBridgeState.connectionTracker.onStreamClosed(isLockSession)
+            AppBridgeState.activeConnections.set(AppBridgeState.connectionTracker.activeTotalCount())
+            if (shouldDisconnect) {
+                AppBridgeState.isPcConnected.value = false
+                AppBridgeService.onPcDisconnected(context)
+            }
             onClose()
         }
     }
@@ -138,6 +145,8 @@ object AppBridgeStreamHandler {
             AppBridgeState.availableLaptopAudioSinks.value = sinks
             com.kanhaji.singularity.feature.audio.route.AudioRoutePreferences.restoreIfAvailable(sinks)
         }
+        val (hasPhoneSink, phoneSink) = AppBridgePayloadHelper.parseDaemonPhoneAudioSink(json)
+        AppBridgeState.reconcileDaemonPhoneAudioSink(hasPhoneSink, phoneSink)
         AppBridgeState.activeAudioRoute.value = AppBridgePayloadHelper.parseActiveAudioRoute(json)
 
         if (json.has("ring_phone")) {
