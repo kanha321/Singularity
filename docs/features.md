@@ -260,3 +260,25 @@ For a detailed breakdown of the exact scope, boundaries, and portability level o
   - Defaults CPU percentages to **`0–100%` of total machine CPU**, with an optional **`Per-Core CPU Scale`** toggle (`core_count * 100%`).
   - Supports live search, sorting (`CPU`, `RAM`, `PID`, `Name`), `Pause 1s` freeze, `Group Apps` (`proc_aggregate`), and `Hide Kernel Threads`.
   - Dispatches safe POSIX process signals (`SIGTERM`, `SIGKILL`, `SIGSTOP`, `SIGCONT`) through `POST /api/system/monitor/signal` (`MonitorFeature` / `HostMonitorPort`) with explicit confirmation dialogs (`SingularityConfirmDialog`) and `PID <= 1` protection.
+
+---
+
+## 10. Remote PC Terminal with Kitty Graphics & Neovide Motion (`TerminalFeature`)
+
+### 10.1 Persistent Multi-Tab Linux PTY Sessions
+- **What it does:** Opens interactive remote workstation shells (`$SHELL`) directly on the phone from the `PC Terminal` Home card, preserving live sessions and scrollback across tabs and reconnects.
+- **How it works:**
+  - `singularity-daemon` allocates real POSIX PTYs (`openpty` + `TIOCSWINSZ` pixel geometry, `TERM=xterm-kitty`, `COLORTERM=truecolor`) managed by `TerminalManager` (`256 KiB` replay buffer per session).
+  - Exposes REST endpoints (`GET /api/terminal/sessions`, `POST /api/terminal/create`, `POST /api/terminal/close`) and an isolated full-duplex binary stream (`GET /api/terminal/attach`, `HTTP/1.1 101 Switching Protocols`, `Upgrade: singularity-pty`) on port `8920`.
+  - Automatically closes tabs on remote shell termination (`exit`, `logout`, `Ctrl+D`, or remote EOF via `TerminalFrame::Exit`), reaps exited child processes and prunes dead sessions on `singularity-daemon`, switches to any remaining tab, and hides the soft keyboard before returning Home when the last tab closes.
+
+### 10.2 Termux Engine & Kitty Graphics Protocol (`\x1b_G`)
+- **What it does:** Renders crisp VT100/xterm-256color terminal apps (`nvim`, `yazi`, `btop`, `fastfetch`, `zsh`/`fish`) plus inline terminal images directly inside the Android emulator buffer.
+- **How it works:**
+  - Integrates Termux's `:terminal-emulator` Java VT engine backed by a clean `RemotePtyTransport` abstraction instead of local Android JNI `forkpty`.
+  - Adds a dedicated Kitty Graphics Protocol parser/handler (`KittyGraphicsParser` / `KittyGraphicsHandler`) into `TerminalEmulator.doApc()` supporting direct PNG/RGB/RGBA/zlib payloads (`a=q/t/T/p/d`, chunked `m=1/0`), cursor placement (`C=1`), and deletion keys.
+  - Runs `KittyFileProxy` in `singularity-daemon` to transparently resolve PC local image file transfers (`t=f` / `t=t`) into inline `t=d` chunks over the socket stream.
+
+### 10.3 Neovide Spring Smear Cursor & Smooth Scroll Physics
+- **What it does:** Renders a 120Hz critically damped 4-corner spring smear polygon cursor, optional neon halo glow, smooth pixel scroll deceleration, and automatic TUI shape morphing (Block / Beam / Underline via `DECSCUSR`) with 0.00% idle CPU once motion settles.
+- **Tactile Mobile Input:** Includes a scrollable Extra-Keys strip (`^C` interrupt, `PASTE`, sticky `ESC`, `CTRL`, `ALT`, `TAB`, arrows, `HOME`/`END`/`PGUP`/`PGDN`), quick TUI command launcher (`nvim`, `yazi`, `btop`, `fastfetch`, `clear`), and a Motion & Palette settings sheet.

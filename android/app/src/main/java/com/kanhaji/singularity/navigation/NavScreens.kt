@@ -71,3 +71,11 @@ object SystemMonitorNavScreen : NavScreen {
         com.kanhaji.singularity.feature.monitor.ui.SystemMonitorScreen()
     }
 }
+
+@Serializable
+object TerminalNavScreen : NavScreen {
+    @Composable
+    override fun Content() {
+        com.kanhaji.singularity.feature.terminal.ui.TerminalScreen()
+    }
+}

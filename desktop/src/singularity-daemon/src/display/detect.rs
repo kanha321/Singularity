@@ -7,7 +7,7 @@ use super::x11::X11Backend;
 /// Pure display-server selection decision from explicit override, environment, and sockets.
 ///
 /// Precedence prevents Xwayland sessions (where both `WAYLAND_DISPLAY` and `DISPLAY`
-/// exist simultaneously) from mis-selecting X11.
+/// exist simultaneously) and foreign greeter X11 sockets from mis-selecting X11.
 pub fn detect_display_kind(
     configured: Option<&str>,
     xdg_session_type: Option<&str>,
@@ -46,6 +46,14 @@ pub fn detect_display_kind(
     DisplayServerKind::Wayland
 }
 
+/// Checks whether a filename + owner UID represents an active user X11 Unix socket.
+pub fn is_user_x11_socket(file_name: &str, owner_uid: u32, current_uid: u32) -> bool {
+    owner_uid == current_uid
+        && file_name.starts_with('X')
+        && file_name.len() > 1
+        && file_name[1..].chars().all(|c| c.is_ascii_digit())
+}
+
 fn non_empty_env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
@@ -60,22 +68,32 @@ fn probe_wayland_socket() -> bool {
 }
 
 fn probe_x11_socket() -> bool {
+    use std::os::unix::fs::MetadataExt;
     let Ok(entries) = std::fs::read_dir("/tmp/.X11-unix") else { return false; };
+    let uid = unsafe { libc::geteuid() };
     entries.flatten().any(|e| {
-        e.file_name().into_string().is_ok_and(|n| n.starts_with('X') && n[1..].chars().all(|c| c.is_ascii_digit()))
+        let Ok(name) = e.file_name().into_string() else { return false; };
+        let Ok(meta) = e.metadata() else { return false; };
+        is_user_x11_socket(&name, meta.uid(), uid)
     })
 }
 
-/// Detects the active Linux display server and constructs the corresponding backend.
-pub fn resolve_display_backend(configured: Option<&str>) -> Arc<dyn DisplayBackend> {
-    let kind = detect_display_kind(
+/// Evaluates the currently active display server kind from live env vars and user-owned sockets.
+pub fn current_display_kind(configured: Option<&str>) -> DisplayServerKind {
+    detect_display_kind(
         configured,
         non_empty_env("XDG_SESSION_TYPE").as_deref(),
         non_empty_env("WAYLAND_DISPLAY").as_deref(),
         probe_wayland_socket(),
         non_empty_env("DISPLAY").as_deref(),
         probe_x11_socket(),
-    );
+    )
+}
+
+/// Detects the active Linux display server and constructs the corresponding backend.
+#[allow(dead_code)]
+pub fn resolve_display_backend(configured: Option<&str>) -> Arc<dyn DisplayBackend> {
+    let kind = current_display_kind(configured);
 
     tracing::info!(target: "display_detect", display = %kind, "Selected active display backend");
     match kind {
@@ -110,5 +128,13 @@ mod tests {
     #[test]
     fn detect_display_kind_prefers_wayland_when_nothing_set() {
         assert_eq!(detect_display_kind(Some("auto"), None, None, false, None, false), DisplayServerKind::Wayland);
+    }
+
+    #[test]
+    fn is_user_x11_socket_rejects_foreign_greeter_sockets() {
+        assert!(is_user_x11_socket("X0", 1000, 1000));
+        assert!(!is_user_x11_socket("X0", 0, 1000));
+        assert!(!is_user_x11_socket("X0-lock", 1000, 1000));
+        assert!(!is_user_x11_socket("X", 1000, 1000));
     }
 }

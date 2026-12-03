@@ -2,6 +2,7 @@ pub mod desktop_adapters;
 pub mod media_adapters;
 pub mod monitor_adapter;
 pub mod storage_media_adapters;
+pub mod terminal_adapter;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use self::desktop_adapters::{
 use self::media_adapters::{DaemonAudioAdapter, DaemonCameraAdapter};
 use self::monitor_adapter::DaemonMonitorAdapter;
 use self::storage_media_adapters::{DaemonMediaAdapter, DaemonStorageAdapter};
+use self::terminal_adapter::DaemonTerminalAdapter;
 
 #[allow(clippy::too_many_arguments)]
 pub fn build_host_bridge(
@@ -36,6 +38,7 @@ pub fn build_host_bridge(
     storage_tunnel: Arc<Mutex<Option<AdbTunnel>>>,
     auto_mount_enabled: bool,
     media_sync: Arc<Mutex<MediaSynchronizer>>,
+    terminal_mgr: Arc<crate::terminal::TerminalManager>,
 ) -> Arc<HostBridge> {
     let bridge = HostBridge::noop()
         .with_clipboard(Arc::new(DaemonClipboardAdapter { clip_sync, display }))
@@ -46,7 +49,8 @@ pub fn build_host_bridge(
         .with_camera(Arc::new(DaemonCameraAdapter { supervisor: camera }))
         .with_storage(Arc::new(DaemonStorageAdapter { device_bridge, active_mounts, storage_tunnel, auto_mount_enabled }))
         .with_media(Arc::new(DaemonMediaAdapter { media_sync }))
-        .with_monitor(Arc::new(DaemonMonitorAdapter { sampler: crate::system_monitor::MonitorSampler::new() }));
+        .with_monitor(Arc::new(DaemonMonitorAdapter { sampler: crate::system_monitor::MonitorSampler::new() }))
+        .with_terminal(Arc::new(DaemonTerminalAdapter { manager: terminal_mgr }));
     Arc::new(bridge)
 }
 
@@ -73,6 +77,7 @@ mod tests {
             Arc::new(Mutex::new(None)),
             false,
             Arc::new(Mutex::new(MediaSynchronizer::noop())),
+            crate::terminal::TerminalManager::new(),
         );
         assert!(bridge.notifier().active_notifications().await.is_empty());
     }

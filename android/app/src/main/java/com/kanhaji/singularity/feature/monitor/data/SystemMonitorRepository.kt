@@ -4,7 +4,7 @@ import android.util.Log
 import com.kanhaji.singularity.feature.monitor.model.ProcessDetail
 import com.kanhaji.singularity.feature.monitor.model.ProcessSignal
 import com.kanhaji.singularity.feature.monitor.model.SystemMonitorSnapshot
-import com.kanhaji.singularity.service.AppBridgeService
+import com.kanhaji.singularity.service.bridge.FileServerEndpointResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -35,14 +35,8 @@ sealed interface MonitorStreamEvent {
 object SystemMonitorRepository : MonitorDataSource {
     private const val TAG = "SystemMonitorRepo"
 
-    private fun resolveCandidateUrls(baseUrlOverride: String?): List<String> {
-        if (!baseUrlOverride.isNullOrBlank()) return listOf(baseUrlOverride)
-        return listOfNotNull(
-            AppBridgeService.fileServerUrl.value,
-            "http://127.0.0.1:8920",
-            "http://localhost:8920"
-        ).distinct()
-    }
+    private fun resolveCandidateUrls(baseUrlOverride: String?): List<String> =
+        FileServerEndpointResolver.candidateUrls(baseUrlOverride)
 
     override fun streamMonitor(
         intervalMs: Long,
@@ -63,13 +57,13 @@ object SystemMonitorRepository : MonitorDataSource {
                     try {
                         val url = URL("$baseUrl/api/system/monitor/stream?interval_ms=$intervalMs")
                         conn = (url.openConnection() as HttpURLConnection).apply {
-                            connectTimeout = 3000
+                            connectTimeout = FileServerEndpointResolver.connectTimeoutMs(baseUrl)
                             readTimeout = 5000
                             requestMethod = "GET"
                         }
                         activeConn.set(conn)
                         if (conn.responseCode == 200) {
-                            if (baseUrlOverride == null) AppBridgeService.fileServerUrl.value = baseUrl
+                            FileServerEndpointResolver.recordReachable(baseUrl, baseUrlOverride != null)
                             conn.inputStream.bufferedReader().use { reader ->
                                 while (currentCoroutineContext().isActive) {
                                     val line = reader.readLine() ?: break
@@ -111,7 +105,7 @@ object SystemMonitorRepository : MonitorDataSource {
             var conn: HttpURLConnection? = null
             try {
                 conn = (URL("$baseUrl/api/system/monitor/detail?pid=$pid").openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 2000
+                    connectTimeout = FileServerEndpointResolver.connectTimeoutMs(baseUrl)
                     readTimeout = 3000
                     requestMethod = "GET"
                 }
@@ -142,7 +136,7 @@ object SystemMonitorRepository : MonitorDataSource {
             var conn: HttpURLConnection? = null
             try {
                 conn = (URL("$baseUrl/api/system/monitor/signal").openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 2000
+                    connectTimeout = FileServerEndpointResolver.connectTimeoutMs(baseUrl)
                     readTimeout = 3000
                     requestMethod = "POST"
                     doOutput = true

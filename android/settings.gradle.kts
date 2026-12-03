@@ -27,6 +27,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "singularity"
 include(":app")
+include(":terminal-emulator")
 
 if (file("/home/kanhaji/Projects/core-framework").exists()) {
     includeBuild("/home/kanhaji/Projects/core-framework") {

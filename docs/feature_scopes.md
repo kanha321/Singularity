@@ -55,6 +55,7 @@ The Singularity architecture is designed as a layered onion model: core services
 | **Archive Virtual Inspection / Unpack**| 💻 **OS-Agnostic** | Posix process pipe (`7z l -slt`, `7z e`, `7z x`)| Android Archive Viewer | ❌ No |
 | **Browser Tab Transfer (`open-url`)** | 💻 **OS-Agnostic** | HTTP endpoint `/api/browser/open` + Web Extension | Standard Android `am start VIEW` | ❌ No |
 | **Desktop Telephony (Call Controls)** | 💻 **OS-Agnostic** | Pure Rust IPC commands | Android `telecom` CLI via ADB | ❌ No |
+| **Remote PC Terminal (`PC Terminal`)** | 🐧 **Universal Linux** | POSIX PTY (`openpty` / `TIOCSWINSZ`) + `KittyFileProxy` duplex upgrade on `:8920` | Android `:terminal-emulator` + Kitty APC graphics + Neovide spring overlay | ❌ No |
 
 ---
 

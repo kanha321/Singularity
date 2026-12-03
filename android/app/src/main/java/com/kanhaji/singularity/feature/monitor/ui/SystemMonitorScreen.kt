@@ -29,6 +29,7 @@ import com.kanhaji.singularity.feature.monitor.viewmodel.SystemMonitorViewModel
 import com.kanhaji.singularity.ui.components.AppSnackbar
 import com.kanhaji.singularity.ui.components.SingularityConfirmDialog
 import com.kanhaji.singularity.ui.feedback.rememberHapticClick
+import com.kanhaji.singularity.ui.feedback.rememberTransitionSettled
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import org.koin.androidx.compose.koinViewModel
@@ -50,6 +51,7 @@ fun SystemMonitorScreen(
     var pendingSignal by remember { mutableStateOf<Pair<ProcessSample, ProcessSignal>?>(null) }
     val onRequestSignal = remember { { p: ProcessSample, sig: ProcessSignal -> pendingSignal = p to sig } }
     val pauseAction = rememberHapticClick(onClick = viewModel::togglePause)
+    val isTransitionSettled = rememberTransitionSettled()
 
     LaunchedEffect(listState, viewModel) {
         snapshotFlow { listState.isScrollInProgress }
@@ -86,7 +88,7 @@ fun SystemMonitorScreen(
         }
     ) { innerPadding ->
         val activeSnapshot = state.snapshot
-        if (activeSnapshot == null) {
+        if (activeSnapshot == null || !isTransitionSettled) {
             MonitorConnectingPlaceholder(
                 streamError = state.streamError,
                 modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp)

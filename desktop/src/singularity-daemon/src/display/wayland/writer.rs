@@ -17,7 +17,7 @@ impl WaylandClipboardWriter {
 
         let source = Source::Bytes(text.as_bytes().to_vec().into());
 
-        match opts.clone().copy(source.clone(), MimeType::Autodetect) {
+        match opts.clone().copy(source.clone(), MimeType::Text) {
             Ok(()) => {
                 tracing::debug!(target: "wayland_writer", len = text.len(), "Copied to both Regular and Primary clipboards");
                 Ok(())
@@ -27,7 +27,7 @@ impl WaylandClipboardWriter {
                 let mut fallback_opts = Options::new();
                 fallback_opts.clipboard(ClipboardType::Regular);
                 fallback_opts.foreground(false);
-                fallback_opts.copy(source, MimeType::Autodetect)
+                fallback_opts.copy(source, MimeType::Text)
             }
         }
     }

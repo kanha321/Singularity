@@ -2,7 +2,7 @@ package com.kanhaji.singularity.feature.docs.data
 
 import android.content.Context
 import com.kanhaji.singularity.feature.files.util.buildRawFileUrl
-import com.kanhaji.singularity.service.AppBridgeService
+import com.kanhaji.singularity.service.bridge.FileServerEndpointResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -12,15 +12,8 @@ import java.net.URL
 
 object DocumentDownloader {
 
-    private fun getCandidateBaseUrls(): List<String> {
-        val dynamicUrl = AppBridgeService.fileServerUrl.value
-        return listOfNotNull(
-            dynamicUrl,
-            "http://127.0.0.1:8920",
-            "http://localhost:8920",
-            "http://10.145.206.86:8920"
-        ).distinct()
-    }
+    private fun getCandidateBaseUrls(): List<String> =
+        FileServerEndpointResolver.candidateUrls()
 
     suspend fun downloadToCache(
         context: Context,
@@ -37,7 +30,7 @@ object DocumentDownloader {
             try {
                 val url = URL(buildRawFileUrl(baseUrl, remotePath))
                 val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 4000
+                    connectTimeout = FileServerEndpointResolver.connectTimeoutMs(baseUrl)
                     readTimeout = 15000
                     requestMethod = "GET"
                 }

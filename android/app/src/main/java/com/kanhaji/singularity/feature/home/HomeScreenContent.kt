@@ -30,6 +30,7 @@ import com.kanhaji.singularity.navigation.FileBrowserNavScreen
 import com.kanhaji.singularity.navigation.PowerControlsNavScreen
 import com.kanhaji.singularity.navigation.SettingsNavScreen
 import com.kanhaji.singularity.navigation.SystemMonitorNavScreen
+import com.kanhaji.singularity.navigation.TerminalNavScreen
 import com.kanhaji.singularity.service.AppBridgeService
 import com.kanhaji.singularity.service.bridge.AppBridgeState
 import com.kanhaji.singularity.ui.components.AppSnackbar
@@ -127,6 +128,7 @@ fun HomeScreenContent() {
                     onOpenCamera = { navigator.navigate(CameraControlNavScreen) },
                     onOpenAudio = { navigator.navigate(AudioControlNavScreen) },
                     onOpenMonitor = { navigator.navigate(SystemMonitorNavScreen) },
+                    onOpenTerminal = { navigator.navigate(TerminalNavScreen) },
                     audioSubtitle = when {
                         isListeningToLaptop -> "Listening to PC sound"
                         isRoutingToLaptop -> audioSinks.find { it.name == selectedAudioRoute }?.nick ?: "Laptop audio"
@@ -135,7 +137,7 @@ fun HomeScreenContent() {
                     isCameraActive = isCameraStreaming
                 ),
                 key = { it.id },
-                span = { GridItemSpan(1) }
+                span = { item -> if (item.id == "pc_terminal_feature") GridItemSpan(2) else GridItemSpan(1) }
             ) { FeatureGridCard(it) }
         }
     }

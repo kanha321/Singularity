@@ -59,6 +59,8 @@ impl ProximityLockManager {
         }
     }
 
+    pub fn clear_inhibit(&mut self) { self.idle_inhibited = false; }
+
     #[cfg(test)]
     pub fn is_inhibited(&self) -> bool { self.idle_inhibited }
     #[cfg(test)]

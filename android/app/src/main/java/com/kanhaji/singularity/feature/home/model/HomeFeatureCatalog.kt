@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.MonitorHeart
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Speaker
 import androidx.compose.material.icons.outlined.Videocam
@@ -16,6 +17,7 @@ object HomeFeatureCatalog {
         onOpenCamera: () -> Unit,
         onOpenAudio: () -> Unit = {},
         onOpenMonitor: () -> Unit = {},
+        onOpenTerminal: () -> Unit = {},
         audioSubtitle: String = "Laptop & displays",
         isCameraActive: Boolean = false
     ) = listOf(
@@ -73,6 +75,15 @@ object HomeFeatureCatalog {
             statusText = "Monitor",
             isHighlighted = true,
             onClick = onOpenMonitor
+        ),
+        FeatureCardModel(
+            id = "pc_terminal_feature",
+            title = "PC Terminal",
+            subtitle = "Remote shell, Kitty images & spring cursor",
+            icon = Icons.Outlined.Terminal,
+            statusText = "Launch",
+            isHighlighted = true,
+            onClick = onOpenTerminal
         )
     )
 }

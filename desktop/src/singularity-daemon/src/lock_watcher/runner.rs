@@ -5,10 +5,9 @@ use singularity_core::{FeatureRegistry, HostBridge};
 use singularity_protocol::constants::{DEFAULT_FILE_SERVER_PORT, SINGULARITY_APP_SOCKET};
 use crate::auth_cache::SharedAuthCache;
 use crate::clipboard::ClipboardSyncState;
-use crate::display::DisplayBackend;
 use crate::transport::SharedDeviceBridge;
 use super::action_handler::{handle_lock_actions, handle_phone_notifications};
-use super::adapter::ShellAdapter;
+use super::adaptive::AdaptiveShellAdapter;
 use super::clipboard_sync;
 use super::input_activity::InputActivityTracker;
 use super::proximity::ProximityLockManager;
@@ -19,8 +18,7 @@ use super::stream::AppBridgeStream;
 pub fn start_lock_watcher(
     active_device: Arc<RwLock<String>>,
     auth_cache: SharedAuthCache,
-    display: Arc<dyn DisplayBackend>,
-    locker: Arc<dyn ShellAdapter>,
+    locker: Arc<AdaptiveShellAdapter>,
     registry: Arc<FeatureRegistry>,
     device_bridge: SharedDeviceBridge,
     host_bridge: Arc<HostBridge>,
@@ -29,8 +27,7 @@ pub fn start_lock_watcher(
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let notify = Arc::new(Notify::new());
-        let _display_events = display.start_lock_event_listener(Arc::clone(&notify));
-        let _shell_events = locker.start_event_listener(Arc::clone(&notify));
+        locker.start_listeners(&notify);
         let mut proximity = ProximityLockManager::new(InputActivityTracker::start());
         let notif_hub = crate::notification::NotificationHub::global().await;
 
@@ -42,9 +39,14 @@ pub fn start_lock_watcher(
         let mut last_route_refresh = std::time::Instant::now() - Duration::from_secs(10);
         let mut last_phone_media = None;
         let mut last_comp_ping = std::time::Instant::now();
+        let mut last_env_refresh = std::time::Instant::now();
         let mut pending_refresh_clip: Option<String> = None;
 
         loop {
+            if last_env_refresh.elapsed() >= Duration::from_secs(2) {
+                last_env_refresh = std::time::Instant::now();
+                if locker.maybe_refresh(&notify).await { proximity.clear_inhibit(); }
+            }
             let adb_address = active_device.read().await.clone();
             if adb_address == "auto" {
                 client = None;

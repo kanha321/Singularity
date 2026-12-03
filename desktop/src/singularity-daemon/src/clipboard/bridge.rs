@@ -11,6 +11,7 @@ use super::wire::{read_device_packet, send_set_clipboard, ScrcpyDevicePacket};
 pub const CLIPBOARD_ACK_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub type LocalClipWriter = Arc<dyn Fn(&str) + Send + Sync>;
+type DisplayLabelFn = Arc<dyn Fn() -> &'static str + Send + Sync>;
 
 fn display_clip_writer(display: Arc<dyn DisplayBackend>) -> LocalClipWriter {
     Arc::new(move |text: &str| {
@@ -26,18 +27,18 @@ pub struct ClipboardBridge {
     state: Arc<ClipboardSyncState>,
     ack_timeout: Duration,
     local_writer: LocalClipWriter,
-    display_label: &'static str,
+    display_label: DisplayLabelFn,
 }
 
 impl ClipboardBridge {
     pub fn new(state: Arc<ClipboardSyncState>, display: Arc<dyn DisplayBackend>) -> Self {
-        let display_label = display.kind().as_str();
-        Self { state, ack_timeout: CLIPBOARD_ACK_TIMEOUT, local_writer: display_clip_writer(display), display_label }
+        let d_label = Arc::clone(&display);
+        Self { state, ack_timeout: CLIPBOARD_ACK_TIMEOUT, local_writer: display_clip_writer(display), display_label: Arc::new(move || d_label.kind().as_str()) }
     }
 
     #[cfg(test)]
     pub(crate) fn with_test_writer(state: Arc<ClipboardSyncState>, ack_timeout: Duration, local_writer: LocalClipWriter) -> Self {
-        Self { state, ack_timeout, local_writer, display_label: "test" }
+        Self { state, ack_timeout, local_writer, display_label: Arc::new(|| "test") }
     }
 
     /// Runs bidirectional clipboard synchronization over an active scrcpy TCP session.
@@ -55,10 +56,11 @@ impl ClipboardBridge {
         let rx_state = Arc::clone(&self.state);
         let ack_timeout = self.ack_timeout;
         let local_writer = Arc::clone(&self.local_writer);
-        let display_label = self.display_label;
+        let tx_label = Arc::clone(&self.display_label);
+        let rx_label = Arc::clone(&self.display_label);
 
-        let mut tx_task = tokio::spawn(async move { Self::pc_to_phone_loop(tx_state, writer, ack_timeout, display_label).await });
-        let mut rx_task = tokio::spawn(async move { Self::phone_to_pc_loop(rx_state, reader, local_writer, display_label).await });
+        let mut tx_task = tokio::spawn(async move { Self::pc_to_phone_loop(tx_state, writer, ack_timeout, tx_label).await });
+        let mut rx_task = tokio::spawn(async move { Self::phone_to_pc_loop(rx_state, reader, local_writer, rx_label).await });
 
         let outcome = tokio::select! {
             res = &mut tx_task => res.map_err(|e| DaemonError::AdbTunnel(format!("PC->Phone task panicked: {e}")))?,
@@ -76,7 +78,7 @@ impl ClipboardBridge {
         state: Arc<ClipboardSyncState>,
         mut writer: W,
         ack_timeout: Duration,
-        display_label: &'static str,
+        display_label: DisplayLabelFn,
     ) -> Result<()> {
         let mut local_rx = state.subscribe_local();
         let mut seq = 1u64;
@@ -99,7 +101,7 @@ impl ClipboardBridge {
                 state.clear_in_flight();
                 return Err(DaemonError::AdbTunnel(format!("Clipboard ACK timed out for seq {seq}")));
             }
-            tracing::info!(target: "clipboard_bridge", display = display_label, seq = seq, len = text.len(), "Synced: PC -> Android");
+            tracing::info!(target: "clipboard_bridge", display = display_label(), seq = seq, len = text.len(), "Synced: PC -> Android");
             seq = seq.wrapping_add(1).max(1);
         }
         Ok(())
@@ -109,7 +111,7 @@ impl ClipboardBridge {
         state: Arc<ClipboardSyncState>,
         mut reader: R,
         local_writer: LocalClipWriter,
-        display_label: &'static str,
+        display_label: DisplayLabelFn,
     ) -> Result<()> {
         while let Some(pkt) = read_device_packet(&mut reader).await? {
             match pkt {
@@ -118,8 +120,10 @@ impl ClipboardBridge {
                         tracing::debug!(target: "clipboard_bridge", "Echo suppressed: remote clip originated from PC");
                         continue;
                     }
-                    local_writer(&text);
-                    tracing::info!(target: "clipboard_bridge", display = display_label, len = text.len(), "Synced: Android -> PC");
+                    let writer = Arc::clone(&local_writer);
+                    let payload = text.clone();
+                    let _ = tokio::task::spawn_blocking(move || writer(&payload)).await;
+                    tracing::info!(target: "clipboard_bridge", display = display_label(), len = text.len(), "Synced: Android -> PC");
                 }
                 ScrcpyDevicePacket::Ack(seq) => {
                     state.confirm_ack(seq);

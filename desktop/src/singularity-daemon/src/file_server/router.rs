@@ -3,6 +3,7 @@ use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use singularity_core::{FeatureRegistry, HostBridge};
+use crate::terminal::TerminalManager;
 use crate::transport::SharedDeviceBridge;
 use super::fs_ops::{list_directory, resolve_path};
 use super::stream::stream_file_response;
@@ -14,6 +15,7 @@ pub async fn handle_http_connection(
     registry: Arc<FeatureRegistry>,
     device_bridge: SharedDeviceBridge,
     host_bridge: Arc<HostBridge>,
+    terminal_mgr: Arc<TerminalManager>,
 ) -> std::io::Result<()> {
     let (read_half, mut write_half) = stream.split();
     let mut reader = BufReader::new(read_half);
@@ -123,6 +125,9 @@ pub async fn handle_http_connection(
         }
         ("POST", "/api/desktop/open") => {
             super::browser_router::handle_browser_post(&headers, &mut reader, &mut write_half, &registry, &device_bridge, &host_bridge, "open_host_url").await?;
+        }
+        (m, p) if p.starts_with("/api/terminal/") => {
+            super::terminal_router::handle_terminal_http(m, p, &params, &headers, &mut reader, &mut write_half, &terminal_mgr).await?;
         }
         _ => {
             let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\nConnection: close\r\n\r\nNot Found";

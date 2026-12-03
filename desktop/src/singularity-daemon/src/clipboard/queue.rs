@@ -19,6 +19,7 @@ pub(super) struct SyncInner {
     pub phone_locked: bool,
     pub pending: Option<PendingClip>,
     pub in_flight: Option<(u64, u64)>,
+    pub last_remote: Option<(u64, Instant)>,
     pub echo: DirectionalEchoGuard,
 }
 

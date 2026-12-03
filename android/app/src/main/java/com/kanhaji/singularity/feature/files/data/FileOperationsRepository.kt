@@ -1,7 +1,7 @@
 package com.kanhaji.singularity.feature.files.data
 
 import android.util.Log
-import com.kanhaji.singularity.service.AppBridgeService
+import com.kanhaji.singularity.service.bridge.FileServerEndpointResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -12,15 +12,8 @@ import java.net.URL
 object FileOperationsRepository {
     private const val TAG = "FileOpsRepo"
 
-    private fun getCandidateBaseUrls(): List<String> {
-        val dynamicUrl = AppBridgeService.fileServerUrl.value
-        return listOfNotNull(
-            dynamicUrl,
-            "http://127.0.0.1:8920",
-            "http://localhost:8920",
-            "http://10.145.206.86:8920"
-        ).distinct()
-    }
+    private fun getCandidateBaseUrls(): List<String> =
+        FileServerEndpointResolver.candidateUrls()
 
     internal suspend fun postJson(route: String, json: JSONObject): Result<JSONObject> = withContext(Dispatchers.IO) {
         val candidateUrls = getCandidateBaseUrls()
@@ -32,7 +25,7 @@ object FileOperationsRepository {
             try {
                 val url = URL("$baseUrl$route")
                 conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 3000
+                    connectTimeout = FileServerEndpointResolver.connectTimeoutMs(baseUrl)
                     readTimeout = 15000
                     requestMethod = "POST"
                     setRequestProperty("Content-Type", "application/json")
@@ -44,7 +37,7 @@ object FileOperationsRepository {
                 val code = conn.responseCode
                 if (code in 200..299) {
                     val resp = conn.inputStream.bufferedReader().use { it.readText() }
-                    AppBridgeService.fileServerUrl.value = baseUrl
+                    FileServerEndpointResolver.recordReachable(baseUrl)
                     FileBrowserRepository.invalidateCache()
                     ArchiveRepository.clearCache()
                     return@withContext Result.success(JSONObject(resp))

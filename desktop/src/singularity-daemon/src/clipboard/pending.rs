@@ -105,12 +105,17 @@ impl ClipboardSyncState {
         self.inner.lock().unwrap().in_flight.map(|(s, _)| s != seq).unwrap_or(true)
     }
 
-    /// Accepts a clip received from Android unless it echoes a recent PC push.
+    /// Accepts a clip received from Android unless it echoes a recent PC push or rapid duplicate burst.
     pub fn accept_remote_clip(&self, text: &str) -> bool {
         if text.is_empty() { return false; }
         let hash = compute_hash(text);
+        let now = Instant::now();
         let mut inner = self.inner.lock().unwrap();
         if inner.echo.is_echo_from_pc(hash) { return false; }
+        if inner.last_remote.is_some_and(|(h, at)| h == hash && now.duration_since(at) < Duration::from_millis(250)) {
+            return false;
+        }
+        inner.last_remote = Some((hash, now));
         inner.echo.record_from_phone(hash);
         if let Some(ref mut pending) = inner.pending { pending.needs_unlock_refresh = false; }
         true
@@ -203,5 +208,14 @@ mod tests {
         assert!(state.submit_local("stale-copy"));
         tokio::time::advance(Duration::from_secs(61)).await;
         assert!(state.next_to_send(0).is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn accept_remote_clip_suppresses_immediate_duplicate_burst_only() {
+        let state = ClipboardSyncState::new();
+        assert!(state.accept_remote_clip("phone-copy"));
+        assert!(!state.accept_remote_clip("phone-copy"));
+        tokio::time::advance(Duration::from_millis(300)).await;
+        assert!(state.accept_remote_clip("phone-copy"));
     }
 }

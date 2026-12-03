@@ -2,13 +2,16 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::sync::RwLock;
 use singularity_core::{FeatureRegistry, HostBridge};
+use crate::terminal::TerminalManager;
 use crate::transport::{AdbTransport, SharedDeviceBridge, SystemAdbTransport};
 
+#[allow(clippy::too_many_arguments)]
 pub fn start_file_server(
     active_device: Arc<RwLock<String>>,
     registry: Arc<FeatureRegistry>,
     device_bridge: SharedDeviceBridge,
     host_bridge: Arc<HostBridge>,
+    terminal_mgr: Arc<TerminalManager>,
     port: u16,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -42,8 +45,9 @@ pub fn start_file_server(
                     let reg = Arc::clone(&registry);
                     let dev = Arc::clone(&device_bridge);
                     let host = Arc::clone(&host_bridge);
+                    let term = Arc::clone(&terminal_mgr);
                     tokio::spawn(async move {
-                        let _ = super::router::handle_http_connection(stream, reg, dev, host).await;
+                        let _ = super::router::handle_http_connection(stream, reg, dev, host, term).await;
                     });
                 }
                 Err(e) => {

@@ -15,7 +15,7 @@ class HomeFeatureCatalogTest {
             isCameraActive = false
         )
 
-        assertThat(cards).hasSize(6)
+        assertThat(cards).hasSize(7)
         val audioCard = cards.first { it.id == "audio_feature" }
         assertThat(audioCard.title).isEqualTo("Audio Output")
         assertThat(audioCard.isHighlighted).isTrue()
@@ -23,6 +23,11 @@ class HomeFeatureCatalogTest {
         val monitorCard = cards.first { it.id == "system_monitor_feature" }
         assertThat(monitorCard.title).isEqualTo("System Monitor")
         assertThat(monitorCard.isHighlighted).isTrue()
+
+        val terminalCard = cards.first { it.id == "pc_terminal_feature" }
+        assertThat(terminalCard.title).isEqualTo("PC Terminal")
+        assertThat(terminalCard.statusText).isEqualTo("Launch")
+        assertThat(terminalCard.isHighlighted).isTrue()
 
         val cameraCard = cards.first { it.id == "camera_feature" }
 

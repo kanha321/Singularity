@@ -14,6 +14,7 @@ pub mod mut_router;
 pub mod query;
 pub mod router;
 pub mod stream;
+pub mod terminal_router;
 pub mod thumbnail;
 
 pub use listener::start_file_server;

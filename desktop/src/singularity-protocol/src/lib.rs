@@ -11,6 +11,7 @@ pub mod monitor;
 pub mod notification;
 pub mod scrcpy;
 pub mod status;
+pub mod terminal;
 
 pub use self::app::{
     AppAuthOutcome, AppAuthRequest, DevicePairingInfo, FeatureAppEvent, InboundAppSync,
@@ -38,4 +39,8 @@ pub use self::scrcpy::{
 pub use self::status::{
     CommandResponse, FeatureCommand, FeatureRequirements, FeatureState, FeatureStatus,
     RequirementLevel,
+};
+pub use self::terminal::{
+    CreateTerminalRequest, TerminalFrame, TerminalSessionSummary, TERM_HEADER_LEN, TERM_OP_DATA,
+    TERM_OP_EXIT, TERM_OP_RESIZE, TERM_OP_SIGNAL,
 };

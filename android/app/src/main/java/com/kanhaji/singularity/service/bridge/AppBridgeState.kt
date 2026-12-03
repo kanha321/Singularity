@@ -51,6 +51,7 @@ object AppBridgeState {
     val pendingPowerAction = AtomicReference<String?>(null)
     val pendingOpenUrl = AtomicReference<String?>(null)
     val fileServerUrl = MutableStateFlow<String>("http://127.0.0.1:8920")
+    val lanFileServerUrl = MutableStateFlow<String?>(null)
     val lastPacketReceivedMs = AtomicLong(0L); val activeConnections = AtomicInteger(0); val isActivityVisible = AtomicBoolean(false)
 
     fun resetPcDisconnected(context: Context? = null) {
@@ -97,7 +98,15 @@ object AppBridgeState {
         pcLoginState.value = loggedIn
         val host = json.optString("file_server_host", "127.0.0.1")
         val port = json.optInt("file_server_port", 8920)
-        fileServerUrl.value = "http://$host:$port"
+        val reported = "http://$host:$port"
+        lanFileServerUrl.value = reported
+        if (FileServerEndpointResolver.isLoopback(reported)) {
+            fileServerUrl.value = reported
+        } else if (!FileServerEndpointResolver.isLoopback(fileServerUrl.value)) {
+            fileServerUrl.value = reported
+        } else {
+            fileServerUrl.value = "http://127.0.0.1:$port"
+        }
         val mediaObj = json.optJSONObject("media")
         currentMediaState.value = if (mediaObj != null) MediaState.fromJson(mediaObj) else null
 

@@ -23,6 +23,7 @@ mod singleton;
 mod storage;
 mod supervisor;
 mod system_monitor;
+mod terminal;
 mod transport;
 
 use std::sync::Arc;
@@ -62,10 +63,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let camera = camera::CameraSupervisor::new();
     let audio_worker = Arc::new(Mutex::new(audio::AudioWorker::new()));
     let cached_sinks = Arc::new(Mutex::new(Vec::new()));
-    let display = display::resolve_display_backend(config.display.as_deref());
+    let display_adaptive = Arc::new(display::AdaptiveDisplayBackend::new(config.display.as_deref()));
+    let display: Arc<dyn display::DisplayBackend> = Arc::clone(&display_adaptive) as _;
     display.ensure_env();
     let media_sync = Arc::new(Mutex::new(lock_watcher::MediaSynchronizer::start().await));
-    let locker = lock_watcher::resolve_adapter(config.shell.as_deref(), Arc::clone(&display)).await;
+    let terminal_mgr = terminal::TerminalManager::new();
+    let locker_adaptive = Arc::new(lock_watcher::AdaptiveShellAdapter::new(config.shell.as_deref(), Arc::clone(&display_adaptive)).await);
+    let locker: Arc<dyn lock_watcher::ShellAdapter> = Arc::clone(&locker_adaptive) as _;
 
     let host_bridge = host_adapters::build_host_bridge(
         Arc::clone(&device_bridge),
@@ -79,6 +83,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         storage_tunnel,
         config.auto_mount,
         media_sync,
+        Arc::clone(&terminal_mgr),
     );
 
     let server = IpcServer::bind(
@@ -98,13 +103,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let _lock_handle = lock_watcher::start_lock_watcher(
-        Arc::clone(&active_device), auth_cache, Arc::clone(&display), locker,
+        Arc::clone(&active_device), auth_cache, locker_adaptive,
         Arc::clone(&registry), Arc::clone(&device_bridge), Arc::clone(&host_bridge),
         Arc::clone(&clip_sync), dead_link_tx.clone(),
     );
     let _file_server_handle = file_server::start_file_server(
         Arc::clone(&active_device), Arc::clone(&registry), Arc::clone(&device_bridge),
-        Arc::clone(&host_bridge), DEFAULT_FILE_SERVER_PORT,
+        Arc::clone(&host_bridge), Arc::clone(&terminal_mgr), DEFAULT_FILE_SERVER_PORT,
     );
     let _audio_server_handle = audio::start_audio_server(Arc::clone(&active_device), DEFAULT_AUDIO_SERVER_PORT);
     let _beacon_handle = transport::discovery::start_beacon_listener(Arc::clone(&active_device));

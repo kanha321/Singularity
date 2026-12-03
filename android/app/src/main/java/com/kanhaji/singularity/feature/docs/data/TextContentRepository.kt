@@ -1,7 +1,7 @@
 package com.kanhaji.singularity.feature.docs.data
 
 import com.kanhaji.singularity.feature.files.util.buildRawFileUrl
-import com.kanhaji.singularity.service.AppBridgeService
+import com.kanhaji.singularity.service.bridge.FileServerEndpointResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.InputStream
@@ -12,15 +12,8 @@ object TextContentRepository {
 
     private const val MAX_BYTES = 5 * 1024 * 1024L // 5 MB preview ceiling
 
-    private fun getCandidateBaseUrls(): List<String> {
-        val dynamicUrl = AppBridgeService.fileServerUrl.value
-        return listOfNotNull(
-            dynamicUrl,
-            "http://127.0.0.1:8920",
-            "http://localhost:8920",
-            "http://10.145.206.86:8920"
-        ).distinct()
-    }
+    private fun getCandidateBaseUrls(): List<String> =
+        FileServerEndpointResolver.candidateUrls()
 
     suspend fun fetchText(remotePath: String): Result<String> = withContext(Dispatchers.IO) {
         val candidateUrls = getCandidateBaseUrls()
@@ -30,7 +23,7 @@ object TextContentRepository {
             try {
                 val url = URL(buildRawFileUrl(baseUrl, remotePath))
                 val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 3000
+                    connectTimeout = FileServerEndpointResolver.connectTimeoutMs(baseUrl)
                     readTimeout = 8000
                     requestMethod = "GET"
                 }

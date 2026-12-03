@@ -44,6 +44,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":terminal-emulator"))
     implementation(libs.core.framework)
     implementation(libs.feature.settings)
     implementation(libs.koin.android)

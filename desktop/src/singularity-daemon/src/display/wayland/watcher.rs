@@ -1,26 +1,32 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use wl_clipboard_rs::paste::Seat;
-use wl_clipboard_rs::watch::{ClipboardEvent, ClipboardType, Watcher};
+use wl_clipboard_rs::watch::{CancelHandle, ClipboardEvent, ClipboardType, Watcher};
 use crate::display::backend::{ClipboardCallback, ClipboardWatcherHandle};
 
 /// Handle allowing caller to cleanly terminate the background Wayland watcher thread.
 pub struct WaylandWatcherHandle {
     running: Arc<AtomicBool>,
+    cancel: Arc<Mutex<Option<CancelHandle>>>,
 }
 
 impl ClipboardWatcherHandle for WaylandWatcherHandle {
     fn stop(&self) {
         self.running.store(false, Ordering::SeqCst);
+        if let Some(ch) = self.cancel.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            ch.cancel();
+        }
     }
 }
 
 /// Spawns a dedicated thread watching for native Wayland selection changes.
 pub fn start_wayland_watcher(on_clip: ClipboardCallback) -> crate::error::Result<WaylandWatcherHandle> {
     let running = Arc::new(AtomicBool::new(true));
+    let cancel = Arc::new(Mutex::new(None));
     let running_thread = Arc::clone(&running);
+    let cancel_thread = Arc::clone(&cancel);
 
     thread::Builder::new()
         .name("wayland-clipboard-watcher".into())
@@ -39,6 +45,10 @@ pub fn start_wayland_watcher(on_clip: ClipboardCallback) -> crate::error::Result
                         continue;
                     }
                 };
+                *cancel_thread.lock().unwrap_or_else(|e| e.into_inner()) = Some(watcher.cancel_handle());
+                if !running_thread.load(Ordering::SeqCst) {
+                    break;
+                }
 
                 while running_thread.load(Ordering::SeqCst) {
                     match watcher.next_event() {
@@ -64,11 +74,12 @@ pub fn start_wayland_watcher(on_clip: ClipboardCallback) -> crate::error::Result
                         }
                     }
                 }
+                *cancel_thread.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
             tracing::info!(target: "wayland_watcher", "Wayland clipboard watcher thread terminated");
         })?;
 
-    Ok(WaylandWatcherHandle { running })
+    Ok(WaylandWatcherHandle { running, cancel })
 }
 
 #[cfg(test)]
@@ -77,7 +88,10 @@ mod tests {
 
     #[test]
     fn watcher_handle_stop_sets_running_false() {
-        let handle = WaylandWatcherHandle { running: Arc::new(AtomicBool::new(true)) };
+        let handle = WaylandWatcherHandle {
+            running: Arc::new(AtomicBool::new(true)),
+            cancel: Arc::new(Mutex::new(None)),
+        };
         assert!(handle.running.load(Ordering::SeqCst));
         handle.stop();
         assert!(!handle.running.load(Ordering::SeqCst));

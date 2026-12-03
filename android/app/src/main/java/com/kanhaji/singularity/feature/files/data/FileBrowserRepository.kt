@@ -3,7 +3,7 @@ package com.kanhaji.singularity.feature.files.data
 import android.util.Log
 import com.kanhaji.singularity.feature.files.model.FsFolderSizeProgress
 import com.kanhaji.singularity.feature.files.model.FsItem
-import com.kanhaji.singularity.service.AppBridgeService
+import com.kanhaji.singularity.service.bridge.FileServerEndpointResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
@@ -28,15 +28,8 @@ object FileBrowserRepository {
         if (path == null) cache.clear() else cache.remove(path)
     }
 
-    private fun getCandidateBaseUrls(): List<String> {
-        val dynamicUrl = AppBridgeService.fileServerUrl.value
-        return listOfNotNull(
-            dynamicUrl,
-            "http://127.0.0.1:8920",
-            "http://localhost:8920",
-            "http://10.145.206.86:8920"
-        ).distinct()
-    }
+    private fun getCandidateBaseUrls(): List<String> =
+        FileServerEndpointResolver.candidateUrls()
 
     suspend fun listDirectory(path: String): Result<List<FsItem>> = withContext(Dispatchers.IO) {
         val candidateUrls = getCandidateBaseUrls()
@@ -47,7 +40,7 @@ object FileBrowserRepository {
                 val encoded = URLEncoder.encode(path, "UTF-8")
                 val url = URL("$baseUrl/api/fs/list?path=$encoded")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 2000
+                    connectTimeout = FileServerEndpointResolver.connectTimeoutMs(baseUrl)
                     readTimeout = 4000
                     requestMethod = "GET"
                 }
@@ -74,7 +67,7 @@ object FileBrowserRepository {
                     }
 
                     cache[path] = items
-                    AppBridgeService.fileServerUrl.value = baseUrl
+                    FileServerEndpointResolver.recordReachable(baseUrl)
                     return@withContext Result.success(items)
                 } else {
                     lastException = Exception("HTTP ${conn.responseCode} from $baseUrl")
@@ -99,7 +92,7 @@ object FileBrowserRepository {
                 val encoded = URLEncoder.encode(path, "UTF-8")
                 val url = URL("$baseUrl/api/fs/folder_size?path=$encoded")
                 conn = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 3000
+                    connectTimeout = FileServerEndpointResolver.connectTimeoutMs(baseUrl)
                     readTimeout = 30000
                     requestMethod = "GET"
                 }
@@ -124,7 +117,7 @@ object FileBrowserRepository {
                         }
                     }
                     connected = true
-                    AppBridgeService.fileServerUrl.value = baseUrl
+                    FileServerEndpointResolver.recordReachable(baseUrl)
                     break
                 }
             } catch (e: Exception) {
