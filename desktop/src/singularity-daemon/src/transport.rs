@@ -14,7 +14,7 @@ pub use adb::{AdbTransport, SystemAdbTransport};
 pub use adb_tunnel::{parse_forward_port, AdbTunnel};
 pub use app_runner::DaemonAppTransport;
 #[allow(unused_imports)]
-pub use device_resolver::{parse_adb_devices, parse_proc_net_route, resolve_active_device, resolve_or_wait_device};
+pub use device_resolver::{parse_adb_devices_l, parse_proc_net_route, resolve_active_device, resolve_or_wait_device};
 pub use device_state::{new_shared_device_bridge, SharedDeviceBridge};
 pub use runner::{AdbRootRunner, AdbShellRunner, ChannelClipboardSink};
 #[allow(unused_imports)]

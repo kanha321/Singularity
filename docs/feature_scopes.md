@@ -43,6 +43,7 @@ The Singularity architecture is designed as a layered onion model: core services
 | **Hyprland Zero-Latency Event Stream** | 🪟 **Hyprland Only** | Socket2 (`/run/user/<UID>/hypr/*/.socket2.sock`) | None (Local event streamer) | ❌ No |
 | **Pre-Auth Display Wake** | 🖥️ **Wayland / X11** | `WaylandBackend` (`wtype`) / `X11Backend` (`x11rb` DPMS) | None (Triggered before auth) | ❌ No |
 | **Bidirectional Clipboard Sync** | 🖥️ **Wayland / X11** | `DisplayBackend` (`wl-clipboard-rs` / `x11rb` XFixes) | Android `scrcpy-server` highway | ❌ No |
+| **Remote Keyboard & Mouse (`Super+Alt+Esc`)** | 🖥️ **Wayland (`wlr`) / X11** | `DisplayBackend` (`wlr-layer-shell`+`relative-pointer` / `x11rb` Grab) + optional `evdev` hotkey | Android `scrcpy-server` `/dev/uhid` (UID 2000) | ❌ No |
 | **Power Management (`reboot`, etc.)** | ⚙️ **All logind Distros**| `zbus` D-Bus `org.freedesktop.login1.Manager` `{Reboot,PowerOff,Suspend,Hibernate}`| Android Power Grid & FAB | ❌ No |
 | **Session Tracking (`isLoggedIn`)** | ⚙️ **All logind Distros**| `zbus` `org.freedesktop.login1.Manager.ListSessions` | Android UI session state | ❌ No |
 | **Generic Lock/Unlock Fallback** | ⚙️ **All logind Distros**| `login1` `LockSession` / D-Bus `org.freedesktop.ScreenSaver` | Android Homescreen Lock FAB | ❌ No |
@@ -102,6 +103,9 @@ These capabilities are inverted behind `DisplayBackend` (`desktop/src/singularit
 * **Display Wake & Protocol Idle Inhibition:**
   * **Wayland:** Dispatches `wtype -k Return` for pre-auth/unlock screen wake.
   * **X11:** Uses `x11rb` `DPMSForceLevel(On)` + `ForceScreenSaver(RESET)` for display wake and `ScreenSaverSuspend` for bare-WM idle inhibition.
+* **Remote Keyboard & Mouse Input Capture (`display/wayland/input_grab.rs` & `display/x11/input_grab.rs`):**
+  * **Wayland (`WaylandBackend`):** Captures keyboard + relative pointer/scroll via an invisible `zwlr_layer_shell_v1` overlay (`Exclusive` keyboard, hidden cursor, `lock_pointer`, `relative_motion`) on wlroots/KDE Wayland compositors.
+  * **X11 (`X11Backend`):** Captures root pointer/keyboard directly via `x11rb` (`GrabPointer`/`GrabKeyboard` + blank cursor warp).
 
 ---
 
@@ -177,6 +181,7 @@ These features contain zero platform-dependent assumptions and operate across an
 | :--- | :---: | :---: | :--- |
 | **Biometric Auth Prompt** | ❌ **Non-Root (Standard App)** | Android 10+ | Android `BiometricPrompt` API via `AppBridgeService` |
 | **Bidirectional Clipboard** | ❌ **Non-Root (Standard ADB)** | Android 5.0+ | `scrcpy-server` process deployed over ADB |
+| **Remote Mouse & Keyboard** | ❌ **Non-Root (Standard ADB UID 2000)** | Android 5.0+ | `scrcpy-server` UHID virtual devices (`/dev/uhid`, group `uhid`) |
 | **Browser Tab Receiving** | ❌ **Non-Root (Standard ADB)** | Android 5.0+ | `am start -a android.intent.action.VIEW -d <url>` |
 | **Desktop Telephony** | ❌ **Non-Root (Standard ADB)** | Android 8.0+ | `telecom accept-call` / `telecom end-call` |
 | **Homescreen Companion UI** | ❌ **Non-Root (Standard App)** | Android 10+ | Jetpack Compose + Material 3 UI |

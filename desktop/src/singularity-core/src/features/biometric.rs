@@ -11,7 +11,7 @@ use crate::error::Result;
 use crate::event::DeviceEvent;
 use crate::feature::{
     CommandResponse, Feature, FeatureCommand, FeatureContext, FeatureRequirements, FeatureState,
-    FeatureStatus, RequirementLevel,
+    FeatureStatus, PauseReason, RequirementLevel,
 };
 use crate::host::HostBridge;
 
@@ -60,6 +60,16 @@ impl Feature for BiometricFeature {
         } else {
             tracing::info!(target: "biometric_feature", "Biometric feature ready");
         }
+        Ok(())
+    }
+
+    async fn on_paused(&mut self, reason: PauseReason, _host: &HostBridge) -> Result<()> {
+        if reason == PauseReason::TransientLinkLoss { self.state.set_available(false); }
+        Ok(())
+    }
+
+    async fn on_resumed(&mut self, device: &DeviceBridge, _host: &HostBridge) -> Result<()> {
+        self.state.set_available(device.has_app());
         Ok(())
     }
 

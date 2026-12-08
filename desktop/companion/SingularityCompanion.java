@@ -1,6 +1,7 @@
 import java.io.*;
 import java.net.*;
 import java.util.*;
+import java.util.concurrent.*;
 
 public class SingularityCompanion {
     static final int PORT = 2830;
@@ -10,11 +11,12 @@ public class SingularityCompanion {
 
     public static void main(String[] args) throws Exception {
         startWatchdog();
+        ExecutorService pool = Executors.newCachedThreadPool();
         try (ServerSocket server = new ServerSocket(PORT, 50, InetAddress.getByName("127.0.0.1"))) {
             while (true) {
                 try {
                     Socket sock = server.accept();
-                    handleClient(sock);
+                    pool.execute(() -> handleClient(sock));
                 } catch (Exception ignored) {}
             }
         }
@@ -24,16 +26,20 @@ public class SingularityCompanion {
         try (sock;
              BufferedReader in = new BufferedReader(new InputStreamReader(sock.getInputStream()));
              PrintWriter out = new PrintWriter(sock.getOutputStream(), true)) {
-            sock.setSoTimeout(1000);
-            String line = in.readLine();
-            if (line == null || line.trim().isEmpty()) return;
-            lastActivity = System.currentTimeMillis();
-            out.println(dispatch(line.trim()));
+            sock.setSoTimeout(10_000);
+            String line;
+            while ((line = in.readLine()) != null) {
+                String trimmed = line.trim();
+                if (trimmed.isEmpty()) continue;
+                lastActivity = System.currentTimeMillis();
+                out.println(dispatch(trimmed));
+                if (!trimmed.contains("\"keepalive\"")) break;
+            }
         } catch (Exception ignored) {}
     }
 
     static String dispatch(String req) {
-        if (req.contains("\"ping\"")) return "{\"ok\":true}";
+        if (req.contains("\"ping\"")) return "{\"ok\":true,\"v\":2}";
         if (req.contains("\"status\"")) {
             List<Integer> pids = findAudioPids();
             return "{\"ok\":true,\"audio_pids\":" + pids + ",\"uptime_ms\":" + (System.currentTimeMillis() - startTime) + "}";

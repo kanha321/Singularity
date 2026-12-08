@@ -20,12 +20,15 @@ pub struct ScrcpySession {
 impl ScrcpySession {
     /// Ensures scrcpy-server.jar is deployed on device, launches server, and establishes TCP connection.
     pub async fn connect(serial: &str) -> Result<Self> {
-        let _ = ShellBridge::with_runner(Arc::new(AdbShellRunner::new(serial)))
-            .cleanup_clipboard_server()
-            .await;
+        let _ = tokio::time::timeout(
+            Duration::from_secs(3),
+            ShellBridge::with_runner(Arc::new(AdbShellRunner::new(serial))).cleanup_clipboard_server(),
+        ).await;
         Self::ensure_server_deployed(serial).await?;
 
-        let tunnel = AdbTunnel::open(serial, "scrcpy").await?;
+        let tunnel = tokio::time::timeout(Duration::from_secs(4), AdbTunnel::open(serial, "scrcpy"))
+            .await
+            .map_err(|_| DaemonError::AdbTunnel("Timeout opening scrcpy ADB forward".into()))??;
         let shell_cmd = ServerDeployer::build_shell_command(true);
 
         tracing::info!(target: "scrcpy_session", serial = %serial, "Launching scrcpy-server process");
@@ -46,18 +49,21 @@ impl ScrcpySession {
     }
 
     async fn ensure_server_deployed(serial: &str) -> Result<()> {
-        let check = Command::new("adb")
-            .args(["-s", serial, "shell", &format!("ls {}", SCRCPY_SERVER_REMOTE_PATH)])
-            .output()
-            .await?;
+        let mut ls_cmd = Command::new("adb");
+        ls_cmd.args(["-s", serial, "shell", &format!("ls {}", SCRCPY_SERVER_REMOTE_PATH)]).kill_on_drop(true);
+        let check = tokio::time::timeout(Duration::from_secs(4), ls_cmd.output())
+            .await
+            .map_err(|_| DaemonError::AdbTunnel("Timeout checking remote scrcpy-server.jar".into()))??;
 
         if !check.status.success() {
             tracing::info!(target: "scrcpy_session", serial = %serial, "Server bytecode missing on device; deploying embedded asset");
             let temp_file = ServerDeployer::create_staging_file()?;
-            let push_status = Command::new("adb")
-                .args(["-s", serial, "push", temp_file.path().to_str().unwrap(), SCRCPY_SERVER_REMOTE_PATH])
-                .status()
-                .await?;
+            let mut push_cmd = Command::new("adb");
+            push_cmd.args(["-s", serial, "push", temp_file.path().to_str().unwrap(), SCRCPY_SERVER_REMOTE_PATH])
+                .kill_on_drop(true);
+            let push_status = tokio::time::timeout(Duration::from_secs(12), push_cmd.status())
+                .await
+                .map_err(|_| DaemonError::AdbTunnel("Timeout pushing scrcpy-server.jar".into()))??;
 
             if !push_status.success() {
                 return Err(DaemonError::AdbTunnel("Failed to push scrcpy-server.jar to device".into()));
@@ -68,17 +74,21 @@ impl ScrcpySession {
 
     async fn connect_and_handshake_with_retry(port: u16) -> Result<(TcpStream, String)> {
         let addr = format!("127.0.0.1:{}", port);
-        for attempt in 1..=25 {
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            if let Ok(mut stream) = TcpStream::connect(&addr).await {
+        for attempt in 1..=40 {
+            let wait_ms = if attempt == 1 { 50 } else { 100 };
+            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+            let handshake = tokio::time::timeout(Duration::from_millis(1200), async {
+                let mut stream = TcpStream::connect(&addr).await.ok()?;
                 let mut dummy = [0u8; 1];
-                if stream.read_exact(&mut dummy).await.is_ok() && dummy[0] == 0 {
-                    let mut banner = [0u8; 64];
-                    if stream.read_exact(&mut banner).await.is_ok() {
-                        let device_name = parse_device_banner(&banner);
-                        return Ok((stream, device_name));
-                    }
-                }
+                stream.read_exact(&mut dummy).await.ok()?;
+                if dummy[0] != 0 { return None; }
+                let mut banner = [0u8; 64];
+                stream.read_exact(&mut banner).await.ok()?;
+                let device_name = parse_device_banner(&banner);
+                Some((stream, device_name))
+            }).await;
+            if let Ok(Some((stream, name))) = handshake {
+                return Ok((stream, name));
             }
             tracing::trace!(target: "scrcpy_session", attempt = attempt, "Retrying scrcpy connection and handshake on {}", addr);
         }

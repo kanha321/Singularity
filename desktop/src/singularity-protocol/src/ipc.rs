@@ -33,6 +33,9 @@ pub enum IpcRequest {
     NotificationAction { id: String, action_id: String },
     ListNotifications,
     FindDevice { ring: bool },
+    SetRemoteInput { enabled: bool },
+    ToggleRemoteInput,
+    GetRemoteInputStatus,
     Custom {
         feature: String,
         action: String,
@@ -51,6 +54,14 @@ pub enum AuthProgressEvent {
     FingerMismatch { attempt: u32 },
     SensorLockout { duration_secs: u32, message: String },
     Cancelled,
+}
+
+/// Current state of desktop-to-phone remote keyboard and mouse forwarding.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RemoteInputStatus {
+    pub active: bool,
+    pub connected: bool,
+    pub hid_ready: bool,
 }
 
 /// Response returned by the background daemon to a requesting client.
@@ -73,6 +84,7 @@ pub enum IpcResponse {
     Devices(Vec<crate::device::DeviceEntry>),
     Notifications(Vec<crate::notification::PhoneNotification>),
     FindDeviceResult { ringing: bool },
+    RemoteInputStatus(RemoteInputStatus),
     Error(String),
 }
 
@@ -144,5 +156,12 @@ mod tests {
         let find_resp = IpcResponse::FindDeviceResult { ringing: true };
         let find_resp_json = serde_json::to_string(&find_resp).unwrap();
         assert!(find_resp_json.contains("FindDeviceResult"));
+
+        let input_req = IpcRequest::ToggleRemoteInput;
+        assert!(serde_json::to_string(&input_req).unwrap().contains("ToggleRemoteInput"));
+        let input_resp = IpcResponse::RemoteInputStatus(RemoteInputStatus {
+            active: true, connected: true, hid_ready: true,
+        });
+        assert!(serde_json::to_string(&input_resp).unwrap().contains("RemoteInputStatus"));
     }
 }

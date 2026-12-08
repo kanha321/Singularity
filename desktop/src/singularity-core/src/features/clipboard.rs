@@ -57,8 +57,9 @@ impl Feature for ClipboardFeature {
         Ok(())
     }
 
-    async fn on_disconnected(&mut self, _host: &HostBridge) -> Result<()> {
+    async fn on_disconnected(&mut self, host: &HostBridge) -> Result<()> {
         self.state = ClipboardState::new();
+        let _ = host.clipboard().on_session_disconnected().await;
         Ok(())
     }
 

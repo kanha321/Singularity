@@ -1,5 +1,9 @@
 pub mod env;
 pub mod hypr_socket2;
+pub mod input_dispatch;
+pub mod input_grab;
+pub mod input_handlers;
+pub mod input_overlay;
 pub mod reader;
 pub mod screen;
 pub mod watcher;
@@ -9,7 +13,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::Notify;
 use crate::error::{DaemonError, Result};
-use super::backend::{ClipboardCallback, ClipboardWatcherHandle, DisplayBackend, DisplayServerKind};
+use super::backend::{ClipboardCallback, ClipboardWatcherHandle, DisplayBackend, DisplayServerKind, InputCaptureHandle, InputEventCallback};
 
 /// Wayland display backend powered by `wl-clipboard-rs`, `wtype`, and optional Hyprland socket2.
 #[derive(Debug, Default)]
@@ -48,6 +52,10 @@ impl DisplayBackend for WaylandBackend {
 
     fn start_lock_event_listener(&self, notify: Arc<Notify>) -> Option<tokio::task::JoinHandle<()>> {
         hypr_socket2::start_socket2_listener(notify)
+    }
+
+    fn start_input_capture(&self, on_event: InputEventCallback) -> Result<Box<dyn InputCaptureHandle>> {
+        input_grab::start_wayland_input_capture(on_event)
     }
 }
 

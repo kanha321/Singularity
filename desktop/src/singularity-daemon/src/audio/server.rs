@@ -1,9 +1,9 @@
 use std::process::Stdio;
-use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::process::Command;
-use tokio::sync::RwLock;
+use tokio::sync::watch;
 use crate::error::{DaemonError, Result};
+use crate::lifecycle::{spawn_reverse_port_sync, SessionSnapshot};
 
 pub const PHONE_SINK_NAME: &str = "singularity_phone_sink";
 
@@ -53,7 +53,7 @@ async fn handle_audio_client(mut socket: tokio::net::TcpStream) {
     let _ = child.wait().await;
 }
 
-pub fn start_audio_server(active_device: Arc<RwLock<String>>, port: u16) -> tokio::task::JoinHandle<()> {
+pub fn start_audio_server(session_rx: watch::Receiver<SessionSnapshot>, port: u16) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let listener = match TcpListener::bind(("127.0.0.1", port)).await {
             Ok(l) => l,
@@ -64,18 +64,7 @@ pub fn start_audio_server(active_device: Arc<RwLock<String>>, port: u16) -> toki
         };
         tracing::info!(target: "audio_server", port, "Audio PCM stream server online");
 
-        let adb_dev = Arc::clone(&active_device);
-        tokio::spawn(async move {
-            use crate::transport::{AdbTransport, SystemAdbTransport};
-            let adb = SystemAdbTransport;
-            loop {
-                let current_dev = adb_dev.read().await.clone();
-                if current_dev != "auto" {
-                    let _ = adb.reverse_tcp(&current_dev, port).await;
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            }
-        });
+        let _reverse_handle = spawn_reverse_port_sync(session_rx, port);
 
         loop {
             match listener.accept().await {

@@ -8,6 +8,9 @@ pub mod x11;
 #[allow(unused_imports)]
 pub use adaptive::AdaptiveDisplayBackend;
 #[allow(unused_imports)]
-pub use backend::{ClipboardCallback, ClipboardWatcherHandle, DisplayBackend, DisplayServerKind};
+pub use backend::{
+    CapturedInputEvent, ClipboardCallback, ClipboardWatcherHandle, DisplayBackend,
+    DisplayServerKind, InputCaptureHandle, InputEventCallback,
+};
 #[allow(unused_imports)]
 pub use detect::resolve_display_backend;

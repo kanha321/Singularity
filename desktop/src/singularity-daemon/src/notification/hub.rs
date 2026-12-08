@@ -45,6 +45,18 @@ impl NotificationHub {
         }
     }
 
+    pub async fn clear_session(&self) {
+        let ids: Vec<u32> = self.desktop_to_phone.lock().await.drain().map(|(id, _)| id).collect();
+        self.phone_to_desktop.lock().await.clear();
+        self.active_notifications.lock().await.clear();
+        self.pending_for_phone.lock().await.clear();
+        self.pending_dismiss_for_phone.lock().await.clear();
+        self.pending_actions_for_phone.lock().await.clear();
+        for id in ids {
+            self.sender.close_notification(id).await;
+        }
+    }
+
     pub async fn dismiss_from_phone(&self, phone_id: &str) {
         self.active_notifications.lock().await.remove(phone_id);
         if let Some(id) = self.phone_to_desktop.lock().await.remove(phone_id) {

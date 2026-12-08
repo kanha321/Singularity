@@ -1,6 +1,7 @@
 mod camera_cmd;
 mod device_cmd;
 mod find_cmd;
+mod input_cmd;
 mod notification_cmd;
 
 use clap::{Parser, Subcommand};
@@ -71,6 +72,11 @@ enum Commands {
         #[arg(long)]
         stop: bool,
     },
+    /// Forward desktop keyboard and mouse input to connected phone (`Super + Alt + Esc`)
+    Input {
+        #[command(subcommand)]
+        action: input_cmd::InputAction,
+    },
     /// Dispatch a dynamic command directly to any pluggable feature
     Feature {
         feature: String,
@@ -136,6 +142,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Commands::Notification { action } => notification_cmd::handle_notification_cmd(&client, action).await?,
         Commands::Notifications => notification_cmd::handle_notification_cmd(&client, notification_cmd::NotificationAction::List).await?,
         Commands::Find { stop } => find_cmd::handle_find_cmd(&client, stop).await?,
+        Commands::Input { action } => input_cmd::handle_input_cmd(&client, action).await?,
         Commands::Feature { feature, action, payload } => {
             let val: serde_json::Value = serde_json::from_str(&payload)?;
             let resp = client.feature_command(&feature, &action, val).await?;

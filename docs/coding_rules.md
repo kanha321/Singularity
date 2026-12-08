@@ -76,3 +76,14 @@ One shared error type per crate (`error.rs`, built on `thiserror`) rather than a
 ## 8. Wire-Format Discipline
 
 Treat any change to an IPC or protocol packet variant as a breaking change. Bump the protocol version rather than assuming backward compatibility on binary streams.
+
+---
+
+## 9. Unified Device Session Lifecycle Contract
+
+All existing and future features MUST hook into the Android-inspired central `SessionLifecycleCoordinator` and staged `FeatureRegistry` rather than spawning standalone `adb` polling loops or private watchdogs:
+
+- **`disconnect_tier()`:** Assign every new `Feature` one of `DisconnectTier::Urgent` (input grabs, camera, audio, wake locks — runs concurrently first), `DisconnectTier::Normal` (state/notification/media resets), or `DisconnectTier::DeferredTeardown` (slow OS mounts like `fusermount3`).
+- **`requires_fast_heartbeat()`:** Return `true` only while an `Urgent` stream or capture is actively running so the zero-fork daemon heartbeat dynamically accelerates from `2000ms` to `500ms`.
+- **`on_paused()` / `on_resumed()`:** Handle `PauseReason::WorkstationLocked` and `PauseReason::TransientLinkLoss` cleanly (release real-time hardware/grabs without unmounting storage or killing user PTY tabs).
+- **Daemon Subscribers:** Any new daemon server or socket listener needing ADB liveness or `adb reverse` registration must subscribe to `SessionLifecycleCoordinator::subscribe()` (`watch::Receiver<SessionSnapshot>`) via shared helpers (`spawn_reverse_port_sync`, `cadence_wake`).

@@ -2,7 +2,10 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use tokio::sync::Notify;
 use crate::error::Result;
-use super::backend::{ClipboardCallback, ClipboardWatcherHandle, DisplayBackend, DisplayServerKind};
+use super::backend::{
+    ClipboardCallback, ClipboardWatcherHandle, DisplayBackend, DisplayServerKind,
+    InputCaptureHandle, InputEventCallback,
+};
 use super::detect::current_display_kind;
 use super::wayland::WaylandBackend;
 use super::x11::X11Backend;
@@ -125,6 +128,9 @@ impl DisplayBackend for AdaptiveDisplayBackend {
     async fn uninhibit_idle(&self) -> Result<()> { self.current_backend().uninhibit_idle().await }
     fn start_lock_event_listener(&self, notify: Arc<Notify>) -> Option<tokio::task::JoinHandle<()>> {
         self.current_backend().start_lock_event_listener(notify)
+    }
+    fn start_input_capture(&self, on_event: InputEventCallback) -> Result<Box<dyn InputCaptureHandle>> {
+        self.current_backend().start_input_capture(on_event)
     }
 }
 

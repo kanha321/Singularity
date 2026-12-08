@@ -1,4 +1,5 @@
 pub mod desktop_adapters;
+pub mod input_adapter;
 pub mod media_adapters;
 pub mod monitor_adapter;
 pub mod storage_media_adapters;
@@ -20,6 +21,7 @@ use crate::transport::{AdbTunnel, SharedDeviceBridge};
 use self::desktop_adapters::{
     DaemonClipboardAdapter, DaemonLauncherAdapter, DaemonLockerAdapter, DaemonNotifierAdapter,
 };
+use self::input_adapter::DaemonInputAdapter;
 use self::media_adapters::{DaemonAudioAdapter, DaemonCameraAdapter};
 use self::monitor_adapter::DaemonMonitorAdapter;
 use self::storage_media_adapters::{DaemonMediaAdapter, DaemonStorageAdapter};
@@ -39,6 +41,7 @@ pub fn build_host_bridge(
     auto_mount_enabled: bool,
     media_sync: Arc<Mutex<MediaSynchronizer>>,
     terminal_mgr: Arc<crate::terminal::TerminalManager>,
+    input_mgr: Arc<crate::input::InputManager>,
 ) -> Arc<HostBridge> {
     let bridge = HostBridge::noop()
         .with_clipboard(Arc::new(DaemonClipboardAdapter { clip_sync, display }))
@@ -49,6 +52,7 @@ pub fn build_host_bridge(
         .with_camera(Arc::new(DaemonCameraAdapter { supervisor: camera }))
         .with_storage(Arc::new(DaemonStorageAdapter { device_bridge, active_mounts, storage_tunnel, auto_mount_enabled }))
         .with_media(Arc::new(DaemonMediaAdapter { media_sync }))
+        .with_input(Arc::new(DaemonInputAdapter { manager: input_mgr }))
         .with_monitor(Arc::new(DaemonMonitorAdapter { sampler: crate::system_monitor::MonitorSampler::new() }))
         .with_terminal(Arc::new(DaemonTerminalAdapter { manager: terminal_mgr }));
     Arc::new(bridge)
@@ -69,7 +73,7 @@ mod tests {
             crate::transport::new_shared_device_bridge(),
             clip_sync,
             Arc::clone(&display),
-            Arc::new(LogindAdapter::new(display)),
+            Arc::new(LogindAdapter::new(Arc::clone(&display))),
             CameraSupervisor::new(),
             Arc::new(Mutex::new(AudioWorker::new())),
             Arc::new(Mutex::new(Vec::new())),
@@ -78,6 +82,11 @@ mod tests {
             false,
             Arc::new(Mutex::new(MediaSynchronizer::noop())),
             crate::terminal::TerminalManager::new(),
+            crate::input::InputManager::new(
+                crate::scrcpy_control::ScrcpyControlHub::new(),
+                Arc::clone(&display),
+                false,
+            ),
         );
         assert!(bridge.notifier().active_notifications().await.is_empty());
     }

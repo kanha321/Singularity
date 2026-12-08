@@ -10,8 +10,8 @@ use crate::bridge::DeviceBridge;
 use crate::error::Result;
 use crate::event::DeviceEvent;
 use crate::feature::{
-    CommandResponse, Feature, FeatureCommand, FeatureContext, FeatureRequirements, FeatureState,
-    FeatureStatus, RequirementLevel,
+    CommandResponse, DisconnectTier, Feature, FeatureCommand, FeatureContext, FeatureRequirements,
+    FeatureState, FeatureStatus, PauseReason, RequirementLevel,
 };
 use crate::host::HostBridge;
 
@@ -51,7 +51,20 @@ impl Feature for CameraFeature {
         FeatureStatus { id: self.id().into(), name: self.name().into(), state }
     }
 
+    fn disconnect_tier(&self) -> DisconnectTier { DisconnectTier::Urgent }
+
+    async fn requires_fast_heartbeat(&self, _host: &HostBridge) -> bool {
+        self.state.is_active()
+    }
+
     async fn on_connected(&mut self, _device: &DeviceBridge, _host: &HostBridge) -> Result<()> { Ok(()) }
+
+    async fn on_paused(&mut self, _reason: PauseReason, host: &HostBridge) -> Result<()> {
+        let _ = host.camera().stop().await;
+        self.state.set_active(false);
+        self.state.set_torch(false);
+        Ok(())
+    }
 
     async fn on_disconnected(&mut self, host: &HostBridge) -> Result<()> {
         let _ = host.camera().stop().await;

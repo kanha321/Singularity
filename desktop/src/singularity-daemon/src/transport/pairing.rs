@@ -80,15 +80,23 @@ pub fn get_paired_device_name(serial: &str) -> Option<String> {
     get_authorized_device(serial).map(|d| d.device_name)
 }
 
-pub fn is_device_paired(serial: &str, model: Option<&str>) -> bool {
-    let authorized = get_authorized_devices();
+fn models_match(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b)
+        || a.trim().replace('_', " ").eq_ignore_ascii_case(&b.trim().replace('_', " "))
+}
+
+pub fn is_device_paired_in(authorized: &[AuthorizedDevice], legacy: &[String], serial: &str, model: Option<&str>) -> bool {
     if !authorized.is_empty() {
-        return authorized.iter().any(|d| !d.revoked && (d.device_id == serial || model.is_some_and(|m| m.eq_ignore_ascii_case(&d.device_id) || d.model.as_deref() == Some(m))));
+        return authorized.iter().any(|d| !d.revoked && (d.device_id == serial
+            || model.is_some_and(|m| models_match(m, &d.device_id) || d.model.as_deref().is_some_and(|dm| models_match(m, dm)))));
     }
+    legacy.is_empty() || legacy.iter().any(|p| p == serial || model.is_some_and(|m| models_match(m, p)))
+}
+
+pub fn is_device_paired(serial: &str, model: Option<&str>) -> bool {
     let legacy = paired_file_path().and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|c| serde_json::from_str::<Vec<String>>(&c).ok()).unwrap_or_default();
-    if legacy.is_empty() { return true; }
-    legacy.iter().any(|p| p == serial || model.is_some_and(|m| m.eq_ignore_ascii_case(p)))
+    is_device_paired_in(&get_authorized_devices(), &legacy, serial, model)
 }
 
 pub fn get_preferred_device() -> Option<String> {
@@ -188,5 +196,14 @@ mod tests {
         assert_eq!(remaining[0].device_id, "other-id");
         assert!(!remove_authorized_device_from(&path, "nonexistent"));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn is_device_paired_in_matches_wifi_ip_by_model_and_normalizes_underscores() {
+        let auth = vec![sample_dev("23049PCD8I", Some("Pixel 7"), "PK", 0)];
+        assert!(is_device_paired_in(&auth, &[], "10.235.152.66:5555", Some("23049PCD8I")));
+        assert!(is_device_paired_in(&auth, &[], "10.235.152.66:5555", Some("Pixel_7")));
+        assert!(!is_device_paired_in(&auth, &[], "10.235.152.66:5555", None));
+        assert!(!is_device_paired_in(&auth, &[], "10.235.152.66:5555", Some("OtherModel")));
     }
 }

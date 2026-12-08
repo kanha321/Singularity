@@ -14,10 +14,13 @@ mod error;
 mod file_server;
 pub mod find;
 mod host_adapters;
+mod input;
+mod lifecycle;
 mod lock_watcher;
 mod media;
 pub mod notification;
 mod process;
+mod scrcpy_control;
 mod server;
 mod singleton;
 mod storage;
@@ -52,10 +55,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let clip_sync = Arc::new(clipboard::ClipboardSyncState::new());
+    let scrcpy_hub = scrcpy_control::ScrcpyControlHub::new();
     let (dead_link_tx, _) = tokio::sync::watch::channel(0u64);
     let registry = Arc::new(singularity_core::builtin_registry());
     let device_bridge = transport::new_shared_device_bridge();
     let active_device = Arc::new(tokio::sync::RwLock::new(config.adb_address.clone()));
+    let wake_supervisor = Arc::new(tokio::sync::Notify::new());
 
     let storage_tunnel = Arc::new(Mutex::new(None));
     let active_mounts = Arc::new(Mutex::new(Vec::new()));
@@ -68,6 +73,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     display.ensure_env();
     let media_sync = Arc::new(Mutex::new(lock_watcher::MediaSynchronizer::start().await));
     let terminal_mgr = terminal::TerminalManager::new();
+    let input_mgr = input::InputManager::new(Arc::clone(&scrcpy_hub), Arc::clone(&display), true);
+    if !config.no_evdev_hotkey {
+        input::hotkey::start_idle_hotkey_listener(Arc::clone(&input_mgr), tokio::runtime::Handle::current());
+    }
     let locker_adaptive = Arc::new(lock_watcher::AdaptiveShellAdapter::new(config.shell.as_deref(), Arc::clone(&display_adaptive)).await);
     let locker: Arc<dyn lock_watcher::ShellAdapter> = Arc::clone(&locker_adaptive) as _;
 
@@ -83,8 +92,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         storage_tunnel,
         config.auto_mount,
         media_sync,
-        Arc::clone(&terminal_mgr),
+        Arc::clone(&terminal_mgr), Arc::clone(&input_mgr),
     );
+    let coordinator = lifecycle::SessionLifecycleCoordinator::new(Arc::clone(&registry), Arc::clone(&host_bridge));
+    input_mgr.bind_lifecycle(coordinator.subscribe(), coordinator.cadence_wake());
 
     let server = IpcServer::bind(
         &socket_path,
@@ -93,6 +104,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Arc::clone(&host_bridge),
         Arc::clone(&active_device),
         Arc::clone(&auth_cache),
+        Arc::clone(&wake_supervisor),
     )?;
 
     let local_clip_sync = Arc::clone(&clip_sync);
@@ -105,19 +117,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _lock_handle = lock_watcher::start_lock_watcher(
         Arc::clone(&active_device), auth_cache, locker_adaptive,
         Arc::clone(&registry), Arc::clone(&device_bridge), Arc::clone(&host_bridge),
-        Arc::clone(&clip_sync), dead_link_tx.clone(),
+        Arc::clone(&clip_sync), dead_link_tx.clone(), Arc::clone(&coordinator),
     );
     let _file_server_handle = file_server::start_file_server(
-        Arc::clone(&active_device), Arc::clone(&registry), Arc::clone(&device_bridge),
+        coordinator.subscribe(), Arc::clone(&registry), Arc::clone(&device_bridge),
         Arc::clone(&host_bridge), Arc::clone(&terminal_mgr), DEFAULT_FILE_SERVER_PORT,
     );
-    let _audio_server_handle = audio::start_audio_server(Arc::clone(&active_device), DEFAULT_AUDIO_SERVER_PORT);
-    let _beacon_handle = transport::discovery::start_beacon_listener(Arc::clone(&active_device));
+    let _audio_server_handle = audio::start_audio_server(coordinator.subscribe(), DEFAULT_AUDIO_SERVER_PORT);
+    let _beacon_handle = transport::discovery::start_beacon_listener(Arc::clone(&active_device), Arc::clone(&wake_supervisor));
 
     let supervisor = supervisor::start_supervisor(
         config.adb_address, config.reconnect_interval_secs, config.simulate_non_root, config.auto_mount,
-        active_device, Arc::clone(&registry), device_bridge, Arc::clone(&host_bridge),
-        clip_sync, Arc::clone(&display), dead_link_tx,
+        active_device, Arc::clone(&coordinator), device_bridge, Arc::clone(&host_bridge),
+        clip_sync, Arc::clone(&display), dead_link_tx, wake_supervisor, scrcpy_hub,
     );
 
     tokio::select! {
@@ -126,7 +138,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ = tokio::signal::ctrl_c() => { tracing::info!("Received SIGINT, initiating graceful shutdown"); }
     }
 
-    let _ = host_bridge.camera().stop().await;
+    coordinator.disconnect(singularity_protocol::DisconnectReason::DaemonShutdown).await;
     let _ = host_bridge.storage().unmount().await;
     if socket_path.exists() { let _ = std::fs::remove_file(&socket_path); }
 

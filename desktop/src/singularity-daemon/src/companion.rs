@@ -6,7 +6,11 @@ use crate::assets;
 use crate::transport::{AdbTransport, AdbTunnel, SystemAdbTransport};
 
 pub async fn ensure_deployed(device: &DeviceBridge, adb: &dyn AdbTransport) -> bool {
-    if device.shell().check_path_exists(assets::COMPANION_REMOTE_PATH).await.unwrap_or(false) {
+    ensure_deployed_with_force(device, adb, false).await
+}
+
+async fn ensure_deployed_with_force(device: &DeviceBridge, adb: &dyn AdbTransport, force: bool) -> bool {
+    if !force && device.shell().check_path_exists(assets::COMPANION_REMOTE_PATH).await.unwrap_or(false) {
         return true;
     }
     let temp = match tempfile::NamedTempFile::new() {
@@ -43,6 +47,10 @@ pub async fn ping(serial: &str) -> bool {
     send_command(serial, "{\"action\":\"ping\"}").await.map(|r| r.contains("\"ok\":true")).unwrap_or(false)
 }
 
+pub async fn ping_v2(serial: &str) -> bool {
+    send_command(serial, "{\"action\":\"ping\"}").await.is_some_and(|r| r.contains("\"ok\":true") && r.contains("\"v\":2"))
+}
+
 pub fn parse_audio_pids(resp: &str) -> Option<Vec<u32>> {
     let v: serde_json::Value = serde_json::from_str(resp.trim()).ok()?;
     let arr = v.get("audio_pids")?.as_array()?;
@@ -65,19 +73,19 @@ pub async fn disconnect_cleanup(serial: &str, app_foreground: bool) -> Option<St
 
 pub async fn setup(device: &DeviceBridge) {
     let adb = SystemAdbTransport;
-    if !ensure_deployed(device, &adb).await {
+    if ping_v2(&device.info.serial).await {
+        tracing::info!(target: "companion", "Companion v2 already active on device");
+        return;
+    }
+    if !ensure_deployed_with_force(device, &adb, true).await {
         tracing::warn!(target: "companion", "Failed to deploy companion DEX");
         return;
     }
-    if ping(&device.info.serial).await {
-        tracing::info!(target: "companion", "Companion already active on device");
-        return;
-    }
     launch(device).await;
-    for _ in 0..5 {
-        tokio::time::sleep(Duration::from_millis(150)).await;
-        if ping(&device.info.serial).await {
-            tracing::info!(target: "companion", "Companion successfully started and verified");
+    for _ in 0..8 {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        if ping_v2(&device.info.serial).await {
+            tracing::info!(target: "companion", "Companion v2 started and verified");
             return;
         }
     }

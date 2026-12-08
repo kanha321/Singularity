@@ -1,13 +1,14 @@
 use std::sync::Arc;
 use tokio::net::TcpListener;
-use tokio::sync::RwLock;
+use tokio::sync::watch;
 use singularity_core::{FeatureRegistry, HostBridge};
+use crate::lifecycle::{spawn_reverse_port_sync, SessionSnapshot};
 use crate::terminal::TerminalManager;
-use crate::transport::{AdbTransport, SharedDeviceBridge, SystemAdbTransport};
+use crate::transport::SharedDeviceBridge;
 
 #[allow(clippy::too_many_arguments)]
 pub fn start_file_server(
-    active_device: Arc<RwLock<String>>,
+    session_rx: watch::Receiver<SessionSnapshot>,
     registry: Arc<FeatureRegistry>,
     device_bridge: SharedDeviceBridge,
     host_bridge: Arc<HostBridge>,
@@ -27,17 +28,7 @@ pub fn start_file_server(
             }
         };
 
-        let adb_dev = Arc::clone(&active_device);
-        tokio::spawn(async move {
-            let adb = SystemAdbTransport;
-            loop {
-                let current_dev = adb_dev.read().await.clone();
-                if current_dev != "auto" {
-                    let _ = adb.reverse_tcp(&current_dev, port).await;
-                }
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-            }
-        });
+        let _reverse_handle = spawn_reverse_port_sync(session_rx, port);
 
         loop {
             match listener.accept().await {

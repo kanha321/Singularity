@@ -1,20 +1,33 @@
+mod lifecycle;
+
 use std::sync::{Arc, RwLock as StdRwLock};
 use tokio::sync::Mutex;
-use singularity_protocol::{CommandResponse, FeatureCommand, FeatureState, FeatureStatus};
+use singularity_protocol::{
+    CommandResponse, DisconnectTier, FeatureCommand, FeatureState, FeatureStatus, PauseReason,
+};
 use crate::bridge::DeviceBridge;
 use crate::error::Result;
 use crate::event::DeviceEvent;
 use crate::feature::traits::{Feature, FeatureContext};
 use crate::host::HostBridge;
 
-struct FeatureSlot {
-    id: &'static str,
+pub(super) struct FeatureSlot {
+    pub(super) id: &'static str,
+    pub(super) tier: DisconnectTier,
     show_in_status: bool,
-    inner: Arc<Mutex<Box<dyn Feature>>>,
+    pub(super) inner: Arc<Mutex<Box<dyn Feature>>>,
     cached_status: StdRwLock<FeatureStatus>,
 }
 
-/// Registry managing pluggable features with per-feature lock isolation.
+impl FeatureSlot {
+    pub(super) fn refresh_cached(&self, feat: &dyn Feature) {
+        if let Ok(mut cache) = self.cached_status.write() {
+            *cache = feat.status();
+        }
+    }
+}
+
+/// Registry managing pluggable features with per-feature lock isolation and staged lifecycle.
 pub struct FeatureRegistry {
     slots: Vec<FeatureSlot>,
 }
@@ -26,14 +39,20 @@ impl FeatureRegistry {
 
     pub fn register(&mut self, feature: Box<dyn Feature>) {
         let id = feature.id();
+        let tier = feature.disconnect_tier();
         let show_in_status = feature.show_in_status();
         let initial = feature.status();
         self.slots.push(FeatureSlot {
             id,
+            tier,
             show_in_status,
             inner: Arc::new(Mutex::new(feature)),
             cached_status: StdRwLock::new(initial),
         });
+    }
+
+    pub fn tier_of(&self, id: &str) -> Option<DisconnectTier> {
+        self.slots.iter().find(|s| s.id == id).map(|s| s.tier)
     }
 
     /// Returns cached/non-blocking statuses for all status-visible features.
@@ -44,9 +63,7 @@ impl FeatureRegistry {
             .map(|slot| {
                 if let Ok(guard) = slot.inner.try_lock() {
                     let st = guard.status();
-                    if let Ok(mut cache) = slot.cached_status.write() {
-                        *cache = st.clone();
-                    }
+                    slot.refresh_cached(&**guard);
                     st
                 } else {
                     slot.cached_status.read().map(|g| g.clone()).unwrap_or(FeatureStatus {
@@ -59,24 +76,24 @@ impl FeatureRegistry {
             .collect()
     }
 
+    pub async fn requires_fast_heartbeat(&self, host: &HostBridge) -> bool {
+        lifecycle::requires_fast_heartbeat(&self.slots, host).await
+    }
+
     pub async fn on_connected(&self, device: &DeviceBridge, host: &HostBridge) {
-        for slot in &self.slots {
-            let mut guard = slot.inner.lock().await;
-            if let Err(e) = guard.on_connected(device, host).await {
-                tracing::warn!(feature = slot.id, error = %e, "Feature on_connected failed");
-            }
-            if let Ok(mut cache) = slot.cached_status.write() { *cache = guard.status(); }
-        }
+        lifecycle::dispatch_connected(&self.slots, device, host).await;
+    }
+
+    pub async fn on_paused(&self, reason: PauseReason, host: &HostBridge) {
+        lifecycle::dispatch_paused(&self.slots, reason, host).await;
+    }
+
+    pub async fn on_resumed(&self, device: &DeviceBridge, host: &HostBridge) {
+        lifecycle::dispatch_resumed(&self.slots, device, host).await;
     }
 
     pub async fn on_disconnected(&self, host: &HostBridge) {
-        for slot in &self.slots {
-            let mut guard = slot.inner.lock().await;
-            if let Err(e) = guard.on_disconnected(host).await {
-                tracing::warn!(feature = slot.id, error = %e, "Feature on_disconnected failed");
-            }
-            if let Ok(mut cache) = slot.cached_status.write() { *cache = guard.status(); }
-        }
+        lifecycle::dispatch_disconnected(&self.slots, host).await;
     }
 
     pub async fn dispatch_event(&self, event: &DeviceEvent, ctx: &FeatureContext<'_>) {

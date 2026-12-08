@@ -53,7 +53,10 @@ pub async fn purge_offline_devices(stdout: &str) {
     }
 }
 
-pub fn start_beacon_listener(active_device: Arc<RwLock<String>>) -> tokio::task::JoinHandle<()> {
+pub fn start_beacon_listener(
+    active_device: Arc<RwLock<String>>,
+    wake_supervisor: Arc<tokio::sync::Notify>,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let socket = match UdpSocket::bind("0.0.0.0:2829").await {
             Ok(s) => s,
@@ -78,12 +81,21 @@ pub fn start_beacon_listener(active_device: Arc<RwLock<String>>) -> tokio::task:
                             continue;
                         }
 
+                        super::device_resolver::reset_connect_cooldown(&target_addr);
                         save_last_known_device(&target_addr);
 
                         let current = active_device.read().await.clone();
-                        if current == "auto" && crate::transport::device_resolver::try_adb_connect(&target_addr).await {
-                            tracing::info!(target: "discovery", target_addr = %target_addr, "Auto-connected from UDP beacon");
-                            *active_device.write().await = target_addr;
+                        if current == "auto" {
+                            let active_clone = Arc::clone(&active_device);
+                            let wake_clone = Arc::clone(&wake_supervisor);
+                            tokio::spawn(async move {
+                                if crate::transport::device_resolver::try_adb_connect(&target_addr).await {
+                                    tracing::info!(target: "discovery", target_addr = %target_addr, "Auto-connected from UDP beacon");
+                                    let mut guard = active_clone.write().await;
+                                    if *guard == "auto" { *guard = target_addr; }
+                                    wake_clone.notify_one();
+                                }
+                            });
                         }
                     }
                 }

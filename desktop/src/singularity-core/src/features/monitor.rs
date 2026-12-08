@@ -5,7 +5,7 @@ use crate::error::Result;
 use crate::event::DeviceEvent;
 use crate::feature::{
     CommandResponse, Feature, FeatureCommand, FeatureContext, FeatureRequirements, FeatureState,
-    FeatureStatus, RequirementLevel,
+    FeatureStatus, PauseReason, RequirementLevel,
 };
 use crate::host::HostBridge;
 
@@ -38,6 +38,16 @@ impl Feature for MonitorFeature {
     }
 
     async fn on_connected(&mut self, _device: &DeviceBridge, _host: &HostBridge) -> Result<()> {
+        self.connected = true;
+        Ok(())
+    }
+
+    async fn on_paused(&mut self, reason: PauseReason, _host: &HostBridge) -> Result<()> {
+        if reason == PauseReason::TransientLinkLoss { self.connected = false; }
+        Ok(())
+    }
+
+    async fn on_resumed(&mut self, _device: &DeviceBridge, _host: &HostBridge) -> Result<()> {
         self.connected = true;
         Ok(())
     }

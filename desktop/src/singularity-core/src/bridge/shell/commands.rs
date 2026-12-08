@@ -13,7 +13,9 @@ pub(super) fn build_start_service_command(component: &str) -> String {
 
 /// Builds the detached app_process launch script for SingularityCompanion DEX.
 pub(super) fn build_launch_companion_command(dex_path: &str) -> String {
-    format!("CLASSPATH={dex_path} nohup app_process / SingularityCompanion >/dev/null 2>&1 &")
+    format!(
+        "for p in $(pidof app_process); do case \"$(tr '\\0' ' ' < /proc/$p/cmdline 2>/dev/null)\" in *SingularityCompanion*) kill -9 $p 2>/dev/null;; esac; done; CLASSPATH={dex_path} nohup app_process / SingularityCompanion >/dev/null 2>&1 &"
+    )
 }
 
 /// Builds the cleanup script terminating orphaned scrcpy audio-capture processes.

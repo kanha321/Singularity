@@ -4,8 +4,8 @@ use crate::bridge::DeviceBridge;
 use crate::error::Result;
 use crate::event::DeviceEvent;
 use crate::feature::{
-    CommandResponse, Feature, FeatureCommand, FeatureContext, FeatureRequirements, FeatureState,
-    FeatureStatus, RequirementLevel,
+    CommandResponse, DisconnectTier, Feature, FeatureCommand, FeatureContext, FeatureRequirements,
+    FeatureState, FeatureStatus, PauseReason, RequirementLevel,
 };
 use crate::host::HostBridge;
 
@@ -39,7 +39,26 @@ impl Feature for AudioFeature {
         FeatureStatus { id: self.id().into(), name: self.name().into(), state }
     }
 
+    fn disconnect_tier(&self) -> DisconnectTier { DisconnectTier::Urgent }
+
+    async fn requires_fast_heartbeat(&self, host: &HostBridge) -> bool {
+        host.audio().active_phone_sink().await.is_some()
+    }
+
     async fn on_connected(&mut self, _device: &DeviceBridge, _host: &HostBridge) -> Result<()> {
+        self.connected = true;
+        Ok(())
+    }
+
+    async fn on_paused(&mut self, reason: PauseReason, host: &HostBridge) -> Result<()> {
+        if reason == PauseReason::TransientLinkLoss {
+            self.connected = false;
+            let _ = host.audio().stop_stream().await;
+        }
+        Ok(())
+    }
+
+    async fn on_resumed(&mut self, _device: &DeviceBridge, _host: &HostBridge) -> Result<()> {
         self.connected = true;
         Ok(())
     }

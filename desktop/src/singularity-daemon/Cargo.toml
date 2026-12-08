@@ -12,6 +12,9 @@ async-trait.workspace = true
 tokio = { workspace = true, features = ["full"] }
 tokio-util.workspace = true
 wl-clipboard-rs.workspace = true
+wayland-client.workspace = true
+wayland-protocols.workspace = true
+wayland-protocols-wlr.workspace = true
 x11rb.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -36,6 +36,61 @@ pub trait ClipboardWatcherHandle: Send + Sync {
     fn stop(&self);
 }
 
+/// Normalized input event delivered from Wayland or X11 capture backends.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CapturedInputEvent {
+    Key { evdev_code: u32, pressed: bool },
+    MouseMotion { dx: f64, dy: f64 },
+    MouseButton { linux_button: u32, pressed: bool },
+    MouseScroll { hscroll: f64, vscroll: f64 },
+    ExitRequested,
+}
+
+/// Callback invoked whenever captured input arrives from the display server.
+pub type InputEventCallback = Arc<dyn Fn(CapturedInputEvent) + Send + Sync>;
+
+/// Result of evaluating an active-grab key event against the `Super + Alt + Esc` toggle chord.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChordAction {
+    Pass,
+    Swallow,
+    Exit,
+}
+
+/// Shared `Super + Alt + Esc` exit-chord detector for active display grabs.
+#[derive(Default)]
+pub struct ExitChordDetector {
+    super_mask: u8,
+    alt_mask: u8,
+    armed: bool,
+}
+
+impl ExitChordDetector {
+    pub fn on_key(&mut self, evdev_code: u32, pressed: bool) -> ChordAction {
+        match evdev_code {
+            125 => if pressed { self.super_mask |= 1 } else { self.super_mask &= !1 },
+            126 => if pressed { self.super_mask |= 2 } else { self.super_mask &= !2 },
+            56 => if pressed { self.alt_mask |= 1 } else { self.alt_mask &= !1 },
+            100 => if pressed { self.alt_mask |= 2 } else { self.alt_mask &= !2 },
+            1 if pressed && self.super_mask != 0 && self.alt_mask != 0 => {
+                self.armed = true;
+                return ChordAction::Swallow;
+            }
+            1 if !pressed && self.armed => {
+                self.armed = false;
+                return ChordAction::Exit;
+            }
+            _ => {}
+        }
+        ChordAction::Pass
+    }
+}
+
+/// Handle allowing callers to cleanly release an active input capture grab.
+pub trait InputCaptureHandle: Send + Sync {
+    fn stop(&self);
+}
+
 /// Display-server abstraction isolating Wayland and X11 specifics from desktop features.
 #[async_trait]
 pub trait DisplayBackend: Send + Sync {
@@ -68,6 +123,11 @@ pub trait DisplayBackend: Send + Sync {
     fn start_lock_event_listener(&self, _notify: Arc<Notify>) -> Option<tokio::task::JoinHandle<()>> {
         None
     }
+
+    /// Captures keyboard and relative pointer input until stopped or toggled off.
+    fn start_input_capture(&self, _on_event: InputEventCallback) -> Result<Box<dyn InputCaptureHandle>> {
+        Err(crate::error::DaemonError::Clipboard("Input capture unsupported on this backend".into()))
+    }
 }
 
 #[cfg(test)]
@@ -82,6 +142,8 @@ pub mod test_support {
         pub writes: Mutex<Vec<String>>,
         pub wake_calls: AtomicUsize,
         pub inhibited: AtomicBool,
+        pub capture_starts: AtomicUsize,
+        pub capture_stops: Arc<AtomicUsize>,
     }
 
     impl FakeDisplayBackend {
@@ -91,6 +153,8 @@ pub mod test_support {
                 writes: Mutex::new(Vec::new()),
                 wake_calls: AtomicUsize::new(0),
                 inhibited: AtomicBool::new(false),
+                capture_starts: AtomicUsize::new(0),
+                capture_stops: Arc::new(AtomicUsize::new(0)),
             }
         }
     }
@@ -98,6 +162,11 @@ pub mod test_support {
     struct NoopWatcher;
     impl ClipboardWatcherHandle for NoopWatcher {
         fn stop(&self) {}
+    }
+
+    struct FakeCaptureHandle(Arc<AtomicUsize>);
+    impl InputCaptureHandle for FakeCaptureHandle {
+        fn stop(&self) { self.0.fetch_add(1, Ordering::Relaxed); }
     }
 
     #[async_trait]
@@ -123,6 +192,10 @@ pub mod test_support {
             self.inhibited.store(false, Ordering::Relaxed);
             Ok(())
         }
+        fn start_input_capture(&self, _on_event: InputEventCallback) -> Result<Box<dyn InputCaptureHandle>> {
+            self.capture_starts.fetch_add(1, Ordering::Relaxed);
+            Ok(Box::new(FakeCaptureHandle(Arc::clone(&self.capture_stops))))
+        }
     }
 }
 
@@ -142,5 +215,14 @@ mod tests {
         assert!(backend.inhibited.load(std::sync::atomic::Ordering::Relaxed));
         backend.uninhibit_idle().await.unwrap();
         assert!(!backend.inhibited.load(std::sync::atomic::Ordering::Relaxed));
+
+        let mut chord = ExitChordDetector::default();
+        assert_eq!(chord.on_key(125, true), ChordAction::Pass);
+        assert_eq!(chord.on_key(56, true), ChordAction::Pass);
+        assert_eq!(chord.on_key(23, true), ChordAction::Pass);
+        assert_eq!(chord.on_key(1, true), ChordAction::Swallow);
+        assert_eq!(chord.on_key(1, false), ChordAction::Exit);
+        assert_eq!(chord.on_key(56, false), ChordAction::Pass);
+        assert_eq!(chord.on_key(1, true), ChordAction::Pass);
     }
 }

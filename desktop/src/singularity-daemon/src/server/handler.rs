@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
-use tokio::sync::RwLock;
+use tokio::sync::{Notify, RwLock};
 use singularity_core::{CommandResponse, FeatureCommand, FeatureContext, FeatureRegistry, HostBridge};
 use singularity_protocol::{IpcRequest, IpcResponse, PhoneNotification};
 use crate::auth_cache::SharedAuthCache;
@@ -36,6 +36,7 @@ pub async fn handle_client(
     host_bridge: Arc<HostBridge>,
     active_device: Arc<RwLock<String>>,
     auth_cache: SharedAuthCache,
+    wake_supervisor: Arc<Notify>,
 ) -> Result<()> {
     let mut len_buf = [0u8; 4];
     stream.read_exact(&mut len_buf).await?;
@@ -44,7 +45,7 @@ pub async fn handle_client(
     stream.read_exact(&mut buf).await?;
 
     let request: IpcRequest = serde_json::from_slice(&buf).map_err(|e| DaemonError::Protocol(e.into()))?;
-    let response = route_request(&mut stream, request, &registry, &device_bridge, &host_bridge, &active_device, &auth_cache).await?;
+    let response = route_request(&mut stream, request, &registry, &device_bridge, &host_bridge, &active_device, &auth_cache, &wake_supervisor).await?;
 
     let resp_bytes = serde_json::to_vec(&response).map_err(|e| DaemonError::Protocol(e.into()))?;
     stream.write_all(&(resp_bytes.len() as u32).to_be_bytes()).await?;
@@ -61,6 +62,7 @@ async fn route_request(
     host_bridge: &Arc<HostBridge>,
     active_device: &Arc<RwLock<String>>,
     auth_cache: &SharedAuthCache,
+    wake_supervisor: &Notify,
 ) -> Result<IpcResponse> {
     let r = match request {
         IpcRequest::GetStatus => IpcResponse::Status(registry.statuses()),
@@ -86,7 +88,7 @@ async fn route_request(
         IpcRequest::SwitchCameraLens { lens } => camera_handler::handle_switch_lens(registry, device_bridge, host_bridge, lens).await,
         IpcRequest::GetCameraStatus => camera_handler::handle_get_status(registry, device_bridge, host_bridge).await,
         IpcRequest::ListDevices => device_handler::handle_list_devices(active_device).await,
-        IpcRequest::SelectDevice { serial } => device_handler::handle_select_device(active_device, &serial).await,
+        IpcRequest::SelectDevice { serial } => device_handler::handle_select_device(active_device, &serial, wake_supervisor).await,
         IpcRequest::PairDevice { serial } => device_handler::handle_pair_device(&serial, device_bridge).await,
         IpcRequest::UnpairDevice { serial } => device_handler::handle_unpair_device(&serial, device_bridge).await,
         IpcRequest::NotificationReply { id, text } => {
@@ -102,6 +104,15 @@ async fn route_request(
             }
         }
         IpcRequest::FindDevice { ring } => find_handler::handle_find_device(ring, registry, device_bridge, host_bridge).await?,
+        IpcRequest::SetRemoteInput { enabled } => match host_bridge.input().set_enabled(enabled).await {
+            Ok(s) => IpcResponse::RemoteInputStatus(s),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::ToggleRemoteInput => match host_bridge.input().toggle().await {
+            Ok(s) => IpcResponse::RemoteInputStatus(s),
+            Err(e) => IpcResponse::Error(e.to_string()),
+        },
+        IpcRequest::GetRemoteInputStatus => IpcResponse::RemoteInputStatus(host_bridge.input().status().await),
         IpcRequest::Custom { feature, action, payload } => {
             dispatch_feature(&feature, &action, payload, registry, device_bridge, host_bridge).await
         }

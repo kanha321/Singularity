@@ -34,6 +34,9 @@ serde_json = "1.0"
 
 # Display Server Backends (Wayland & X11)
 wl-clipboard-rs = "0.9"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 x11rb = { version = "0.13", features = ["xfixes", "dpms", "screensaver", "xtest"] }
 
 # Diagnostics & Logging

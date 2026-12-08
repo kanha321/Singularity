@@ -86,6 +86,11 @@ impl ClipboardSyncState {
         self.ack_tx.send_modify(|v| *v = v.wrapping_add(1));
     }
 
+    pub fn reset_session(&self) {
+        self.set_phone_locked(false);
+        self.clear_in_flight();
+    }
+
     /// Confirms delivery for `seq` and notes if the phone was locked when ACKed.
     pub fn confirm_ack(&self, seq: u64) {
         let mut inner = self.inner.lock().unwrap();

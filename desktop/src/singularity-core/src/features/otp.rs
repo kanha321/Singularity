@@ -12,7 +12,7 @@ use crate::error::Result;
 use crate::event::DeviceEvent;
 use crate::feature::{
     CommandResponse, Feature, FeatureCommand, FeatureContext, FeatureRequirements, FeatureState,
-    FeatureStatus, RequirementLevel,
+    FeatureStatus, PauseReason, RequirementLevel,
 };
 use crate::host::HostBridge;
 
@@ -57,6 +57,16 @@ impl Feature for OtpAutoCopyFeature {
     }
 
     async fn on_connected(&mut self, device: &DeviceBridge, _host: &HostBridge) -> Result<()> {
+        self.connected = device.has_app();
+        Ok(())
+    }
+
+    async fn on_paused(&mut self, reason: PauseReason, _host: &HostBridge) -> Result<()> {
+        if reason == PauseReason::TransientLinkLoss { self.connected = false; }
+        Ok(())
+    }
+
+    async fn on_resumed(&mut self, device: &DeviceBridge, _host: &HostBridge) -> Result<()> {
         self.connected = device.has_app();
         Ok(())
     }

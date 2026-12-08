@@ -10,8 +10,8 @@ use crate::bridge::DeviceBridge;
 use crate::error::Result;
 use crate::event::DeviceEvent;
 use crate::feature::{
-    CommandResponse, Feature, FeatureCommand, FeatureContext, FeatureRequirements, FeatureState,
-    FeatureStatus, RequirementLevel,
+    CommandResponse, DisconnectTier, Feature, FeatureCommand, FeatureContext, FeatureRequirements,
+    FeatureState, FeatureStatus, RequirementLevel,
 };
 use crate::host::HostBridge;
 
@@ -45,6 +45,8 @@ impl Feature for StorageFeature {
         let state = if self.config.enabled { FeatureState::Active } else { FeatureState::Inactive };
         FeatureStatus { id: self.id().into(), name: self.name().into(), state }
     }
+
+    fn disconnect_tier(&self) -> DisconnectTier { DisconnectTier::DeferredTeardown }
 
     async fn on_connected(&mut self, device: &DeviceBridge, host: &HostBridge) -> Result<()> {
         self.state.set_has_root(device.has_root());

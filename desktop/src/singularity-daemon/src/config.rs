@@ -34,6 +34,10 @@ pub struct DaemonConfig {
     /// Shell / locker adapter override (e.g., "caelestia", "dms", "hyprlock", "x11", "logind")
     #[arg(long, env = "SINGULARITY_SHELL")]
     pub shell: Option<String>,
+
+    /// Disable passive `/dev/input` listener for `Super + Alt + Esc` when a WM keybind triggers CLI instead
+    #[arg(long, env = "SINGULARITY_NO_EVDEV_HOTKEY")]
+    pub no_evdev_hotkey: bool,
 }
 
 impl DaemonConfig {
@@ -52,6 +56,7 @@ impl Default for DaemonConfig {
             auto_mount: true,
             display: None,
             shell: None,
+            no_evdev_hotkey: false,
         }
     }
 }

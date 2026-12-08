@@ -5,13 +5,15 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::watch;
 use crate::display::DisplayBackend;
 use crate::error::{DaemonError, Result};
+use crate::scrcpy_control::ScrcpyControlHub;
 use super::pending::ClipboardSyncState;
-use super::wire::{read_device_packet, send_set_clipboard, ScrcpyDevicePacket};
+use super::wire::{read_device_packet, ClipTxSink, ScrcpyDevicePacket};
 
 pub const CLIPBOARD_ACK_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub type LocalClipWriter = Arc<dyn Fn(&str) + Send + Sync>;
 type DisplayLabelFn = Arc<dyn Fn() -> &'static str + Send + Sync>;
+type HubRef = Option<Arc<ScrcpyControlHub>>;
 
 fn display_clip_writer(display: Arc<dyn DisplayBackend>) -> LocalClipWriter {
     Arc::new(move |text: &str| {
@@ -41,62 +43,62 @@ impl ClipboardBridge {
         Self { state, ack_timeout, local_writer, display_label: Arc::new(|| "test") }
     }
 
-    /// Runs bidirectional clipboard synchronization over an active scrcpy TCP session.
-    pub async fn run(&self, read_half: OwnedReadHalf, write_half: OwnedWriteHalf, dead_link: watch::Receiver<u64>) -> Result<()> {
-        self.run_io(read_half, write_half, dead_link).await
+    /// Runs bidirectional clipboard and shared UHID control loop over an active scrcpy TCP session.
+    pub async fn run(&self, read_half: OwnedReadHalf, write_half: OwnedWriteHalf, dead_link: watch::Receiver<u64>, hub: Arc<ScrcpyControlHub>) -> Result<()> {
+        let mut writer_task = hub.attach_writer(write_half).await;
+        let outcome = tokio::select! {
+            res = self.drive_loops(read_half, ClipTxSink::<tokio::io::Sink>::Hub(Arc::clone(&hub)), Some(Arc::clone(&hub)), dead_link) => res,
+            res = &mut writer_task => res.map_err(|e| DaemonError::AdbTunnel(format!("Control writer panicked: {e}")))?,
+        };
+        writer_task.abort();
+        hub.detach().await;
+        outcome
     }
 
-    /// Socket-agnostic runner supporting both production TCP streams and in-memory duplex tests.
-    pub async fn run_io<R, W>(&self, reader: R, writer: W, mut dead_link: watch::Receiver<u64>) -> Result<()>
+    /// Socket-agnostic runner supporting in-memory duplex tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub async fn run_io<R, W>(&self, reader: R, writer: W, dead_link: watch::Receiver<u64>) -> Result<()>
     where
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
     {
-        let tx_state = Arc::clone(&self.state);
-        let rx_state = Arc::clone(&self.state);
-        let ack_timeout = self.ack_timeout;
-        let local_writer = Arc::clone(&self.local_writer);
-        let tx_label = Arc::clone(&self.display_label);
-        let rx_label = Arc::clone(&self.display_label);
+        self.drive_loops(reader, ClipTxSink::Direct(writer), None, dead_link).await
+    }
 
-        let mut tx_task = tokio::spawn(async move { Self::pc_to_phone_loop(tx_state, writer, ack_timeout, tx_label).await });
-        let mut rx_task = tokio::spawn(async move { Self::phone_to_pc_loop(rx_state, reader, local_writer, rx_label).await });
+    async fn drive_loops<R, W>(&self, reader: R, sink: ClipTxSink<W>, hub: HubRef, mut dead_link: watch::Receiver<u64>) -> Result<()>
+    where
+        R: AsyncRead + Unpin + Send + 'static,
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        let (tx_state, rx_state) = (Arc::clone(&self.state), Arc::clone(&self.state));
+        let (ack_timeout, local_writer) = (self.ack_timeout, Arc::clone(&self.local_writer));
+        let (tx_label, rx_label) = (Arc::clone(&self.display_label), Arc::clone(&self.display_label));
+
+        let mut tx_task = tokio::spawn(async move { Self::pc_to_phone_loop(tx_state, sink, ack_timeout, tx_label).await });
+        let mut rx_task = tokio::spawn(async move { Self::phone_to_pc_loop(rx_state, reader, local_writer, rx_label, hub).await });
 
         let outcome = tokio::select! {
             res = &mut tx_task => res.map_err(|e| DaemonError::AdbTunnel(format!("PC->Phone task panicked: {e}")))?,
             res = &mut rx_task => res.map_err(|e| DaemonError::AdbTunnel(format!("Phone->PC task panicked: {e}")))?,
             _ = dead_link.changed() => Err(DaemonError::AdbTunnel("ADB dead-link reset signaled".into())),
         };
-
-        tx_task.abort();
-        rx_task.abort();
+        tx_task.abort(); rx_task.abort();
         self.state.clear_in_flight();
         outcome
     }
 
-    async fn pc_to_phone_loop<W: AsyncWrite + Unpin>(
-        state: Arc<ClipboardSyncState>,
-        mut writer: W,
-        ack_timeout: Duration,
-        display_label: DisplayLabelFn,
-    ) -> Result<()> {
+    async fn pc_to_phone_loop<W: AsyncWrite + Unpin>(state: Arc<ClipboardSyncState>, mut sink: ClipTxSink<W>, ack_timeout: Duration, display_label: DisplayLabelFn) -> Result<()> {
         let mut local_rx = state.subscribe_local();
-        let mut seq = 1u64;
-        let mut last_attempted_gen = 0u64;
-
+        let (mut seq, mut last_gen) = (1u64, 0u64);
         loop {
-            let Some((gen, text)) = state.next_to_send(last_attempted_gen) else {
+            let Some((gen, text)) = state.next_to_send(last_gen) else {
                 if local_rx.changed().await.is_err() { break; }
                 continue;
             };
-
-            last_attempted_gen = gen;
+            last_gen = gen;
             let mut ack_rx = state.subscribe_ack();
             state.mark_in_flight(seq, gen, &text);
-            if let Err(e) = send_set_clipboard(&mut writer, seq, &text).await {
-                state.clear_in_flight();
-                return Err(e);
-            }
+            if let Err(e) = sink.send(seq, &text).await { state.clear_in_flight(); return Err(e); }
             if tokio::time::timeout(ack_timeout, wait_for_ack(&state, &mut ack_rx, seq)).await.is_err() {
                 state.clear_in_flight();
                 return Err(DaemonError::AdbTunnel(format!("Clipboard ACK timed out for seq {seq}")));
@@ -107,31 +109,18 @@ impl ClipboardBridge {
         Ok(())
     }
 
-    async fn phone_to_pc_loop<R: AsyncRead + Unpin>(
-        state: Arc<ClipboardSyncState>,
-        mut reader: R,
-        local_writer: LocalClipWriter,
-        display_label: DisplayLabelFn,
-    ) -> Result<()> {
+    async fn phone_to_pc_loop<R: AsyncRead + Unpin>(state: Arc<ClipboardSyncState>, mut reader: R, local_writer: LocalClipWriter, display_label: DisplayLabelFn, hub: HubRef) -> Result<()> {
         while let Some(pkt) = read_device_packet(&mut reader).await? {
             match pkt {
                 ScrcpyDevicePacket::Clipboard(text) => {
-                    if !state.accept_remote_clip(&text) {
-                        tracing::debug!(target: "clipboard_bridge", "Echo suppressed: remote clip originated from PC");
-                        continue;
-                    }
-                    let writer = Arc::clone(&local_writer);
-                    let payload = text.clone();
+                    if !state.accept_remote_clip(&text) { tracing::debug!(target: "clipboard_bridge", "Echo suppressed: remote clip originated from PC"); continue; }
+                    let (writer, payload) = (Arc::clone(&local_writer), text.clone());
                     let _ = tokio::task::spawn_blocking(move || writer(&payload)).await;
                     tracing::info!(target: "clipboard_bridge", display = display_label(), len = text.len(), "Synced: Android -> PC");
                 }
-                ScrcpyDevicePacket::Ack(seq) => {
-                    state.confirm_ack(seq);
-                    tracing::trace!(target: "clipboard_bridge", seq = seq, "Received clipboard ack from phone");
-                }
-                ScrcpyDevicePacket::Other(op) => {
-                    tracing::trace!(target: "clipboard_bridge", opcode = op, "Received other scrcpy message");
-                }
+                ScrcpyDevicePacket::Ack(seq) => { state.confirm_ack(seq); tracing::trace!(target: "clipboard_bridge", seq = seq, "Received clipboard ack from phone"); }
+                ScrcpyDevicePacket::UhidOutput { id, data } => { if let Some(h) = hub.as_ref() { h.handle_uhid_output(id, &data); } }
+                ScrcpyDevicePacket::Other(op) => { tracing::trace!(target: "clipboard_bridge", opcode = op, "Received other scrcpy message"); }
             }
         }
         Ok(())

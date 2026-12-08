@@ -43,14 +43,20 @@ pub async fn handle_list_devices(active_device: &Arc<RwLock<String>>) -> IpcResp
     handle_list_devices_with(active_device, &SystemAdbTransport).await
 }
 
-pub async fn handle_select_device(active_device: &Arc<RwLock<String>>, serial: &str) -> IpcResponse {
+pub async fn handle_select_device(
+    active_device: &Arc<RwLock<String>>,
+    serial: &str,
+    wake_supervisor: &tokio::sync::Notify,
+) -> IpcResponse {
     let trimmed = serial.trim();
     if trimmed.is_empty() {
         return IpcResponse::Error("Device serial cannot be empty".into());
     }
+    crate::transport::device_resolver::reset_connect_cooldown(trimmed);
     *active_device.write().await = trimmed.to_string();
     pairing::set_preferred_device(trimmed);
     discovery::save_last_known_device(trimmed);
+    wake_supervisor.notify_one();
     tracing::info!(target: "device_handler", serial = %trimmed, "Active device switched and set as preferred");
     IpcResponse::Ok
 }

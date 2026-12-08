@@ -1,118 +1,122 @@
-use std::sync::Arc;
+mod parser;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use futures::future::join_all;
 use tokio::process::Command;
 use tokio::sync::RwLock;
 
-pub fn parse_adb_devices(stdout: &str) -> Vec<String> {
-    stdout.lines().filter_map(|line| {
-        let mut parts = line.split_whitespace();
-        let serial = parts.next()?;
-        (parts.next()? == "device").then(|| serial.to_string())
-    }).collect()
+#[allow(unused_imports)]
+pub use self::parser::{
+    get_default_gateway, parse_adb_devices_l, parse_proc_net_route,
+    select_best_connected_device, should_attempt_connect, ConnectedAdbDevice,
+};
+
+const ADB_LIST_TIMEOUT: Duration = Duration::from_secs(2);
+const ADB_CONNECT_TIMEOUT: Duration = Duration::from_millis(1200);
+const DEAD_ADDR_COOLDOWN: Duration = Duration::from_secs(15);
+
+static FAILED_CONNECTS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+
+fn cooldown_map() -> &'static Mutex<HashMap<String, Instant>> {
+    FAILED_CONNECTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub fn parse_proc_net_route(content: &str) -> Option<String> {
-    for line in content.lines().skip(1) {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() >= 3 && parts[1] == "00000000" {
-            if let Ok(val) = u32::from_str_radix(parts[2], 16) {
-                if val != 0 {
-                    let b = val.to_le_bytes();
-                    return Some(format!("{}.{}.{}.{}", b[0], b[1], b[2], b[3]));
-                }
-            }
-        }
+pub fn reset_connect_cooldown(addr: &str) {
+    if let Ok(mut map) = cooldown_map().lock() {
+        map.remove(addr);
     }
-    None
 }
 
-pub fn get_default_gateway() -> Option<String> {
-    std::fs::read_to_string("/proc/net/route")
-        .ok()
-        .and_then(|c| parse_proc_net_route(&c))
+fn should_skip_connect(addr: &str) -> bool {
+    let last = cooldown_map().lock().ok().and_then(|m| m.get(addr).copied());
+    !should_attempt_connect(last, DEAD_ADDR_COOLDOWN)
+}
+
+fn record_connect_result(addr: &str, ok: bool) {
+    if let Ok(mut map) = cooldown_map().lock() {
+        if ok { map.remove(addr); } else { map.insert(addr.to_string(), Instant::now()); }
+    }
 }
 
 pub async fn try_adb_connect(addr: &str) -> bool {
-    let output = Command::new("adb")
-        .args(["connect", addr])
-        .output()
-        .await;
-
-    match output {
-        Ok(out) => {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            stdout.contains("connected") || stdout.contains("already")
+    let mut cmd = Command::new("adb");
+    cmd.args(["connect", addr]).kill_on_drop(true);
+    let ok = match tokio::time::timeout(ADB_CONNECT_TIMEOUT, cmd.output()).await {
+        Ok(Ok(out)) => {
+            let stdout = String::from_utf8_lossy(&out.stdout).to_lowercase();
+            out.status.success()
+                && !stdout.contains("cannot")
+                && !stdout.contains("unable")
+                && !stdout.contains("failed")
+                && (stdout.contains("connected") || stdout.contains("already"))
         }
-        Err(_) => false,
+        _ => false,
+    };
+    record_connect_result(addr, ok);
+    ok
+}
+
+async fn run_adb_devices_l() -> Option<String> {
+    let mut cmd = Command::new("adb");
+    cmd.args(["devices", "-l"]).kill_on_drop(true);
+    let out = tokio::time::timeout(ADB_LIST_TIMEOUT, cmd.output()).await.ok()?.ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+async fn fill_missing_models(devices: &mut [ConnectedAdbDevice]) {
+    for dev in devices.iter_mut().filter(|d| d.model.is_none()) {
+        let mut cmd = Command::new("adb");
+        cmd.args(["-s", &dev.serial, "shell", "getprop", "ro.product.model"]).kill_on_drop(true);
+        if let Ok(Ok(out)) = tokio::time::timeout(Duration::from_millis(800), cmd.output()).await {
+            let m = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !m.is_empty() { dev.model = Some(m); }
+        }
     }
 }
 
 pub async fn resolve_active_device(configured: &str) -> Option<String> {
-    let output = Command::new("adb").arg("devices").output().await.ok()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout = run_adb_devices_l().await?;
     super::discovery::purge_offline_devices(&stdout).await;
-    let mut devices = parse_adb_devices(&stdout);
+    let mut devices = parse_adb_devices_l(&stdout);
+    fill_missing_models(&mut devices).await;
+    let preferred = super::pairing::get_preferred_device();
 
-    if configured != "auto"
-        && (devices.iter().any(|d| d == configured) || (configured.contains(':') && try_adb_connect(configured).await))
-    {
-        super::discovery::save_last_known_device(configured);
-        return Some(configured.to_string());
+    if let Some(selected) = select_best_connected_device(configured, &devices, preferred.as_deref(), super::pairing::is_device_paired) {
+        super::discovery::save_last_known_device(&selected);
+        return Some(selected);
     }
 
-    if let Some(preferred) = super::pairing::get_preferred_device() {
-        if devices.iter().any(|d| d == &preferred) {
-            super::discovery::save_last_known_device(&preferred);
-            return Some(preferred);
+    let mut candidates = Vec::new();
+    let mut push_unique = |addr: String| {
+        if addr.contains(':') && !candidates.contains(&addr) && !should_skip_connect(&addr) {
+            candidates.push(addr);
         }
+    };
+    if configured != "auto" { push_unique(configured.to_string()); }
+    if let Some(last) = super::discovery::get_last_known_device() { push_unique(last); }
+    if let Some(pref) = preferred.clone() { push_unique(pref); }
+    if configured == "auto" {
+        if let Some(gw) = get_default_gateway() { push_unique(format!("{gw}:5555")); }
     }
+    if candidates.is_empty() { return None; }
 
-    if let Some(usb) = devices.iter().find(|d| !d.contains(':') && super::pairing::is_device_paired(d, None)) {
-        super::discovery::save_last_known_device(usb);
-        return Some(usb.clone());
-    }
+    let results = join_all(candidates.iter().map(|c| try_adb_connect(c))).await;
+    if !results.into_iter().any(|ok| ok) { return None; }
 
-    if let Some(dev) = devices.iter().find(|d| super::pairing::is_device_paired(d, None)) {
-        super::discovery::save_last_known_device(dev);
-        return Some(dev.clone());
-    }
-
-    if let Some(last_device) = super::discovery::get_last_known_device() {
-        if try_adb_connect(&last_device).await {
-            if let Ok(out) = Command::new("adb").arg("devices").output().await {
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                devices = parse_adb_devices(&stdout);
-                if devices.iter().any(|d| d == &last_device) {
-                    return Some(last_device);
-                }
-            }
-        }
-    }
-
-    if let Some(gateway) = get_default_gateway() {
-        let candidate = format!("{}:5555", gateway);
-        if try_adb_connect(&candidate).await {
-            if let Ok(out) = Command::new("adb").arg("devices").output().await {
-                let stdout = String::from_utf8_lossy(&out.stdout);
-                devices = parse_adb_devices(&stdout);
-                if devices.iter().any(|d| d == &candidate) {
-                    super::discovery::save_last_known_device(&candidate);
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-
-    None
+    let refreshed = run_adb_devices_l().await?;
+    let mut devices = parse_adb_devices_l(&refreshed);
+    fill_missing_models(&mut devices).await;
+    let selected = select_best_connected_device(configured, &devices, preferred.as_deref(), super::pairing::is_device_paired)?;
+    super::discovery::save_last_known_device(&selected);
+    Some(selected)
 }
 
 #[allow(dead_code)]
 pub async fn resolve_or_wait_device(active_device: &Arc<RwLock<String>>, max_wait_secs: u64) -> Option<String> {
     let current = active_device.read().await.clone();
-    if current != "auto" {
-        return Some(current);
-    }
-
+    if current != "auto" { return Some(current); }
     let start = Instant::now();
     let max_dur = Duration::from_secs(max_wait_secs);
     while start.elapsed() < max_dur {
@@ -130,16 +134,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_adb_devices_extracts_only_connected_devices() {
-        let sample = "List of devices attached\n10.196.94.46:5555\tdevice\nemulator-5554\toffline\n";
-        let devs = parse_adb_devices(sample);
-        assert_eq!(devs, vec!["10.196.94.46:5555"]);
-    }
-
-    #[test]
-    fn parse_proc_net_route_extracts_gateway_ip() {
-        let sample = "Iface\tDestination\tGateway\tFlags\nwlo1\t00000000\t2E5EC40A\t0003\n";
-        let gw = parse_proc_net_route(sample);
-        assert_eq!(gw, Some("10.196.94.46".to_string()));
+    fn cooldown_skips_recent_failure_and_reset_clears() {
+        let addr = "10.255.255.1:5555";
+        record_connect_result(addr, false);
+        assert!(should_skip_connect(addr));
+        reset_connect_cooldown(addr);
+        assert!(!should_skip_connect(addr));
     }
 }

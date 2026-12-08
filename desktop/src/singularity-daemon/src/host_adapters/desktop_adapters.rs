@@ -30,6 +30,11 @@ impl HostClipboardPort for DaemonClipboardAdapter {
         self.clip_sync.submit_local(text);
         Ok(())
     }
+
+    async fn on_session_disconnected(&self) -> Result<()> {
+        self.clip_sync.reset_session();
+        Ok(())
+    }
 }
 
 pub struct DaemonLockerAdapter {
@@ -40,6 +45,14 @@ pub struct DaemonLockerAdapter {
 impl HostLockerPort for DaemonLockerAdapter {
     async fn is_locked(&self) -> bool { session::query_pc_screen_locked(&*self.adapter).await }
     async fn is_logged_in(&self) -> bool { session::query_pc_logged_in().await }
+    async fn set_keep_awake(&self, enabled: bool) -> Result<()> {
+        if enabled {
+            let _ = self.adapter.inhibit_idle().await;
+        } else {
+            let _ = self.adapter.uninhibit_idle().await;
+        }
+        Ok(())
+    }
     async fn lock(&self) -> Result<()> { session::trigger_pc_lock(&*self.adapter).await; Ok(()) }
     async fn unlock(&self) -> Result<()> { session::trigger_pc_unlock(&*self.adapter).await; Ok(()) }
     async fn logout(&self) -> Result<()> { session::trigger_pc_logout().await; Ok(()) }
@@ -96,5 +109,10 @@ impl HostNotifierPort for DaemonNotifierAdapter {
 
     async fn active_notifications(&self) -> Vec<PhoneNotification> {
         NotificationHub::global().await.get_active_notifications().await
+    }
+
+    async fn clear_session_notifications(&self) -> Result<()> {
+        NotificationHub::global().await.clear_session().await;
+        Ok(())
     }
 }

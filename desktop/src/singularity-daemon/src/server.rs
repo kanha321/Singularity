@@ -9,7 +9,7 @@ pub mod storage_handler;
 use std::path::Path;
 use std::sync::Arc;
 use tokio::net::UnixListener;
-use tokio::sync::RwLock;
+use tokio::sync::{Notify, RwLock};
 use singularity_core::{FeatureRegistry, HostBridge};
 use crate::auth_cache::SharedAuthCache;
 use crate::error::{DaemonError, Result};
@@ -22,6 +22,7 @@ pub struct IpcServer {
     host_bridge: Arc<HostBridge>,
     active_device: Arc<RwLock<String>>,
     auth_cache: SharedAuthCache,
+    wake_supervisor: Arc<Notify>,
 }
 
 impl IpcServer {
@@ -32,6 +33,7 @@ impl IpcServer {
         host_bridge: Arc<HostBridge>,
         active_device: Arc<RwLock<String>>,
         auth_cache: SharedAuthCache,
+        wake_supervisor: Arc<Notify>,
     ) -> Result<Self> {
         let path = path.as_ref();
         if path.exists() {
@@ -45,7 +47,7 @@ impl IpcServer {
             .map_err(|e| DaemonError::SocketBindFailed(path.display().to_string(), e))?;
 
         tracing::info!(target: "ipc_server", path = %path.display(), "UNIX domain socket bound successfully");
-        Ok(Self { listener, registry, device_bridge, host_bridge, active_device, auth_cache })
+        Ok(Self { listener, registry, device_bridge, host_bridge, active_device, auth_cache, wake_supervisor })
     }
 
     pub async fn accept_loop(&self) {
@@ -57,10 +59,11 @@ impl IpcServer {
                     let host_bridge = Arc::clone(&self.host_bridge);
                     let active_device = Arc::clone(&self.active_device);
                     let auth_cache = Arc::clone(&self.auth_cache);
+                    let wake_supervisor = Arc::clone(&self.wake_supervisor);
 
                     tokio::spawn(async move {
                         if let Err(e) = handler::handle_client(
-                            stream, registry, device_bridge, host_bridge, active_device, auth_cache,
+                            stream, registry, device_bridge, host_bridge, active_device, auth_cache, wake_supervisor,
                         ).await {
                             tracing::warn!(target: "ipc_server", error = %e, "Client connection ended with error");
                         }
@@ -94,6 +97,7 @@ mod tests {
             host_bridge,
             Arc::new(RwLock::new("127.0.0.1:5555".into())),
             auth_cache,
+            Arc::new(Notify::new()),
         );
         assert!(server.is_ok());
         assert!(socket_path.exists());

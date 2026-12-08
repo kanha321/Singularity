@@ -1348,6 +1348,7 @@ version = "2.0.0"
 dependencies = [
  "async-trait",
  "dirs",
+ "futures",
  "serde",
  "serde_json",
  "singularity-protocol",
@@ -1378,6 +1379,9 @@ dependencies = [
  "tokio-util",
  "tracing",
  "tracing-subscriber",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
  "wl-clipboard-rs",
  "x11rb",
  "zbus",

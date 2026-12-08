@@ -3,8 +3,8 @@ use crate::bridge::DeviceBridge;
 use crate::error::Result;
 use crate::event::DeviceEvent;
 use crate::feature::{
-    CommandResponse, Feature, FeatureCommand, FeatureContext, FeatureRequirements, FeatureState,
-    FeatureStatus, RequirementLevel,
+    CommandResponse, DisconnectTier, Feature, FeatureCommand, FeatureContext, FeatureRequirements,
+    FeatureState, FeatureStatus, PauseReason, RequirementLevel,
 };
 use crate::host::HostBridge;
 
@@ -38,13 +38,29 @@ impl Feature for SessionPowerFeature {
         FeatureStatus { id: self.id().into(), name: self.name().into(), state }
     }
 
-    async fn on_connected(&mut self, device: &DeviceBridge, _host: &HostBridge) -> Result<()> {
+    fn disconnect_tier(&self) -> DisconnectTier { DisconnectTier::Urgent }
+
+    async fn on_connected(&mut self, device: &DeviceBridge, host: &HostBridge) -> Result<()> {
         self.connected = device.has_app();
+        let _ = host.locker().set_keep_awake(true).await;
         Ok(())
     }
 
-    async fn on_disconnected(&mut self, _host: &HostBridge) -> Result<()> {
+    async fn on_paused(&mut self, _reason: PauseReason, host: &HostBridge) -> Result<()> {
         self.connected = false;
+        let _ = host.locker().set_keep_awake(false).await;
+        Ok(())
+    }
+
+    async fn on_resumed(&mut self, device: &DeviceBridge, host: &HostBridge) -> Result<()> {
+        self.connected = device.has_app();
+        let _ = host.locker().set_keep_awake(true).await;
+        Ok(())
+    }
+
+    async fn on_disconnected(&mut self, host: &HostBridge) -> Result<()> {
+        self.connected = false;
+        let _ = host.locker().set_keep_awake(false).await;
         Ok(())
     }
 

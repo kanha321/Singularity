@@ -7,6 +7,7 @@ use crate::error::Result;
 pub trait HostClipboardPort: Send + Sync {
     async fn set_clipboard(&self, _text: &str) -> Result<()> { Ok(()) }
     async fn broadcast_local_clip(&self, _text: &str) -> Result<()> { Ok(()) }
+    async fn on_session_disconnected(&self) -> Result<()> { Ok(()) }
 }
 
 /// Host desktop lockscreen & power lifecycle port (e.g., Hyprlock/DMS/logind/systemd).
@@ -14,6 +15,7 @@ pub trait HostClipboardPort: Send + Sync {
 pub trait HostLockerPort: Send + Sync {
     async fn is_locked(&self) -> bool { false }
     async fn is_logged_in(&self) -> bool { true }
+    async fn set_keep_awake(&self, _enabled: bool) -> Result<()> { Ok(()) }
     async fn lock(&self) -> Result<()> { Ok(()) }
     async fn unlock(&self) -> Result<()> { Ok(()) }
     async fn logout(&self) -> Result<()> { Ok(()) }
@@ -38,6 +40,7 @@ pub trait HostNotifierPort: Send + Sync {
     async fn send_reply(&self, _id: &str, _text: &str) -> Result<()> { Ok(()) }
     async fn invoke_action(&self, _id: &str, _action_id: &str) -> Result<()> { Ok(()) }
     async fn active_notifications(&self) -> Vec<PhoneNotification> { Vec::new() }
+    async fn clear_session_notifications(&self) -> Result<()> { Ok(()) }
 }
 
 /// Default no-op host adapter for offline unit tests and disabled subsystems.

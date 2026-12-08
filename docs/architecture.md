@@ -195,20 +195,32 @@ pub trait Feature: Send + Sync {
         }
     }
 
+    /// Declares teardown priority: Urgent (parallel first), Normal, or DeferredTeardown (FUSE last)
+    fn disconnect_tier(&self) -> DisconnectTier { DisconnectTier::Normal }
+
+    /// Returns true while holding live capture/streams requiring 500ms fast heartbeat
+    async fn requires_fast_heartbeat(&self, _host: &HostBridge) -> bool { false }
+
     /// Uniform status check for GUI & CLI introspection
     fn status(&self) -> FeatureStatus;
 
     /// Invoked when a device establishes an active connection
-    async fn on_connected(&mut self, device: &DeviceBridge) -> Result<()>;
+    async fn on_connected(&mut self, device: &DeviceBridge, host: &HostBridge) -> Result<()>;
 
-    /// Invoked when the device disconnects or shuts down (must clean up resources)
-    async fn on_disconnected(&mut self) -> Result<()>;
+    /// Invoked on workstation lock or transient Wi-Fi jitter before deferred teardown
+    async fn on_paused(&mut self, _reason: PauseReason, _host: &HostBridge) -> Result<()> { Ok(()) }
+
+    /// Invoked when recovering cleanly from a Paused state
+    async fn on_resumed(&mut self, _device: &DeviceBridge, _host: &HostBridge) -> Result<()> { Ok(()) }
+
+    /// Invoked when the device disconnects or shuts down (staged by DisconnectTier)
+    async fn on_disconnected(&mut self, host: &HostBridge) -> Result<()>;
 
     /// Invoked when a typed domain event is broadcast on the device event bus
-    async fn on_event(&mut self, event: &DeviceEvent, device: &DeviceBridge) -> Result<()>;
+    async fn on_event(&mut self, event: &DeviceEvent, ctx: &FeatureContext<'_>) -> Result<()>;
 
     /// Invoked when an IPC command targeting this feature is received from GUI or CLI
-    async fn on_command(&mut self, cmd: &FeatureCommand, device: &DeviceBridge) -> Result<CommandResponse> {
+    async fn on_command(&mut self, cmd: &FeatureCommand, ctx: &FeatureContext<'_>) -> Result<CommandResponse> {
         Ok(CommandResponse::Unsupported)
     }
 }

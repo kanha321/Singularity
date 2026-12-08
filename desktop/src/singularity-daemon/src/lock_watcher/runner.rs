@@ -5,6 +5,7 @@ use singularity_core::{FeatureRegistry, HostBridge};
 use singularity_protocol::constants::{DEFAULT_FILE_SERVER_PORT, SINGULARITY_APP_SOCKET};
 use crate::auth_cache::SharedAuthCache;
 use crate::clipboard::ClipboardSyncState;
+use crate::lifecycle::SessionLifecycleCoordinator;
 use crate::transport::SharedDeviceBridge;
 use super::action_handler::{handle_lock_actions, handle_phone_notifications};
 use super::adaptive::AdaptiveShellAdapter;
@@ -16,14 +17,9 @@ use super::stream::AppBridgeStream;
 /// Spawns the unified lock/proximity/notification/media watcher loop over AppBridge.
 #[allow(clippy::too_many_arguments)]
 pub fn start_lock_watcher(
-    active_device: Arc<RwLock<String>>,
-    auth_cache: SharedAuthCache,
-    locker: Arc<AdaptiveShellAdapter>,
-    registry: Arc<FeatureRegistry>,
-    device_bridge: SharedDeviceBridge,
-    host_bridge: Arc<HostBridge>,
-    clip_sync: Arc<ClipboardSyncState>,
-    dead_link_tx: watch::Sender<u64>,
+    active_device: Arc<RwLock<String>>, auth_cache: SharedAuthCache, locker: Arc<AdaptiveShellAdapter>,
+    registry: Arc<FeatureRegistry>, device_bridge: SharedDeviceBridge, host_bridge: Arc<HostBridge>,
+    clip_sync: Arc<ClipboardSyncState>, dead_link_tx: watch::Sender<u64>, coordinator: Arc<SessionLifecycleCoordinator>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let notify = Arc::new(Notify::new());
@@ -31,11 +27,9 @@ pub fn start_lock_watcher(
         let mut proximity = ProximityLockManager::new(InputActivityTracker::start());
         let notif_hub = crate::notification::NotificationHub::global().await;
 
-        let mut client: Option<AppBridgeStream> = None;
-        let mut last_addr = String::new();
-        let mut cached_sinks = Vec::new();
+        let (mut client, mut last_addr) = (None::<AppBridgeStream>, String::new());
+        let (mut cached_sinks, mut cached_route) = (Vec::new(), None);
         let mut last_sink_refresh = std::time::Instant::now() - Duration::from_secs(10);
-        let mut cached_route = None;
         let mut last_route_refresh = std::time::Instant::now() - Duration::from_secs(10);
         let mut last_phone_media = None;
         let mut last_comp_ping = std::time::Instant::now();
@@ -62,6 +56,7 @@ pub fn start_lock_watcher(
             }
 
             let cur_locked = host_bridge.locker().is_locked().await;
+            coordinator.set_screen_locked(cur_locked).await;
             let cur_logged_in = host_bridge.locker().is_logged_in().await;
             let dev_guard = device_bridge.read().await.clone();
             if client.is_none() { client = AppBridgeStream::connect(&adb_address, dev_guard.as_deref()).await.ok(); }
@@ -109,7 +104,7 @@ pub fn start_lock_watcher(
                         handle_lock_actions(&actions, &auth_cache, &registry, &device_bridge, &host_bridge).await;
                         pending_refresh_clip = clipboard_sync::sync_lock_clipboard_state(&actions, &clip_sync);
                         fast_loop = fast_loop || pending_refresh_clip.is_some() || actions.camera.is_some() || actions.media_action.is_some() || actions.audio_command.is_some() || actions.lock || actions.unlock;
-                        if last_comp_ping.elapsed() >= Duration::from_secs(5) {
+                        if last_comp_ping.elapsed() >= Duration::from_secs(60) {
                             last_comp_ping = std::time::Instant::now();
                             let comp_dev = adb_address.clone();
                             let dev_opt = dev_guard.clone();
@@ -129,6 +124,7 @@ pub fn start_lock_watcher(
                         let _ = host_bridge.audio().stop_stream().await;
                         if let Some(ref dev) = dev_guard { let _ = dev.shell().cleanup_audio_server().await; }
                         crate::transport::AdbTunnel::cleanup_unix(&adb_address, SINGULARITY_APP_SOCKET).await;
+                        coordinator.cadence_wake().notify_one();
                         clipboard_sync::notify_if_adb_unreachable(&adb_address, &dead_link_tx).await;
                         proximity.on_disconnected(&*locker).await;
                     }

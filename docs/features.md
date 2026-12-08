@@ -282,3 +282,19 @@ For a detailed breakdown of the exact scope, boundaries, and portability level o
 ### 10.3 Neovide Spring Smear Cursor & Smooth Scroll Physics
 - **What it does:** Renders a 120Hz critically damped 4-corner spring smear polygon cursor, optional neon halo glow, smooth pixel scroll deceleration, and automatic TUI shape morphing (Block / Beam / Underline via `DECSCUSR`) with 0.00% idle CPU once motion settles.
 - **Tactile Mobile Input:** Includes a scrollable Extra-Keys strip (`^C` interrupt, `PASTE`, sticky `ESC`, `CTRL`, `ALT`, `TAB`, arrows, `HOME`/`END`/`PGUP`/`PGDN`), quick TUI command launcher (`nvim`, `yazi`, `btop`, `fastfetch`, `clear`), and a Motion & Palette settings sheet.
+
+---
+
+## 11. Remote Keyboard & Mouse Forwarding (`InputFeature` / `Super + Alt + Esc`)
+
+### 11.1 Cross-Display Desktop Input Capture (`DisplayBackend`)
+- **What it does:** Forwards desktop keyboard, external mouse, and laptop touchpad input directly to the connected Android phone (`Super + Alt + Esc` toggle or `singularity input {on,off,toggle,status}`).
+- **How it works:**
+  - Extends `DisplayBackend::start_input_capture` symmetrically across **Wayland** (`zwlr_layer_shell_v1` per-output invisible overlay surfaces + `zwp_keyboard_shortcuts_inhibit_manager_v1` + hidden cursor + `zwp_pointer_constraints_v1` pointer lock + `zwp_relative_pointer_v1` deltas) and **X11** (`x11rb` root `GrabPointer`/`GrabKeyboard` + blank cursor + warp relative deltas).
+  - Includes an optional passive idle `Super + Alt + Esc` trigger listener (`hotkey.rs`, toggleable via `--no-evdev-hotkey` for WM-bound setups) and connects into Singularity's central Android-style `SessionLifecycleCoordinator` (`DisconnectTier::Urgent`, adaptive `500ms`/`2000ms` zero-fork Companion keepalive + `127.0.0.1:5037` smart-socket heartbeat, `PauseReason::WorkstationLocked` & `TransientLinkLoss` pause/resume hooks, `ScrcpyControlHub` detach broadcast, and UHID write-error trip) so desktop grabs tear down concurrently before FUSE storage unmounts and alert the user on drop.
+
+### 11.2 Headless `scrcpy-server` UHID Injection & Control Multiplexing
+- **What it does:** Emulates a real Android physical HID keyboard (`id=1`) and relative OS mouse (`id=2`) with native Android cursor rendering, physical key layouts, wheel/horizontal scrolling, `CapsLock`/`NumLock` LED sync, and sub-pixel residual accumulators — completely headlessly over the existing `scrcpy-server` session (`video=false`).
+- **How it works:**
+  - `ScrcpyControlHub` multiplexes outbound `SET_CLIPBOARD` (`0x09`) and `TYPE_UHID_{CREATE,INPUT,DESTROY}` (`12`/`13`/`14`) writes alongside inbound `Clipboard` (`0x00`), `Ack` (`0x01`), and `UhidOutput` (`0x02`) packets over the single control TCP stream.
+  - Virtual HID devices are created on toggle-ON and destroyed on toggle-OFF so Android's soft keyboard (Gboard) behaves normally whenever forwarding is inactive.

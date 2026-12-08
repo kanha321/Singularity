@@ -2,6 +2,7 @@ pub mod atoms;
 pub mod clipboard_owner;
 pub mod clipboard_watch;
 pub mod env;
+pub mod input_grab;
 pub mod screen;
 pub mod selection_read;
 
@@ -10,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use x11rb::rust_connection::RustConnection;
 use crate::error::Result;
-use super::backend::{ClipboardCallback, ClipboardWatcherHandle, DisplayBackend, DisplayServerKind};
+use super::backend::{ClipboardCallback, ClipboardWatcherHandle, DisplayBackend, DisplayServerKind, InputCaptureHandle, InputEventCallback};
 use self::clipboard_owner::X11ClipboardOwner;
 
 /// Pure-Rust X11 display backend built on `x11rb` (`XFixes`, `DPMS`, and `ScreenSaver`).
@@ -77,6 +78,10 @@ impl DisplayBackend for X11Backend {
 
     async fn uninhibit_idle(&self) -> Result<()> {
         screen::set_x11_idle_inhibit(&self.inhibit_conn, false).await
+    }
+
+    fn start_input_capture(&self, on_event: InputEventCallback) -> Result<Box<dyn InputCaptureHandle>> {
+        input_grab::start_x11_input_capture(on_event)
     }
 }
 
